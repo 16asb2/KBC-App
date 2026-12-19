@@ -433,7 +433,7 @@ full name could read them off the form.
 |---|---|---|
 | The member | read, limited write | read, write (not `emailKey` to another address) |
 | Another member | read | — |
-| Supervisor | read, write | create a walk-in's (`manual_*`); write a waiver they witnessed; never read |
+| Supervisor | read; the desk's writes only — sign-ins, spending punches, purchases left pending (`isSupervisorDeskUpdate`); add a blank walk-in | create a walk-in's (`manual_*`); write a waiver they witnessed; never read |
 | Admin | read, write | read, write, delete |
 | Someone signing in | read | find the one record filed under their own verified address |
 
@@ -443,6 +443,15 @@ half and roles included. By legal name: a name is public knowledge, so the
 membership crosses and nothing private does — the old contact details and
 waivers stay in `userPrivate/{oldUid}` for an admin, the member enters fresh
 details, and signs the waivers again.
+
+**Supervisors cannot escalate.** Until v0.10 a supervisor could write any
+field of any member's record — their own `isAdmin` included — which would have
+made the private document pointless. `firestore.rules` now allows a supervisor
+exactly what the desk does (see `isSupervisorDeskUpdate`): stamp a sign-in,
+spend punches, record a purchase that an admin must confirm. Roles, names,
+confirmations and deletes are admin-only. A walk-in they add must start blank
+(`isBlankNewMember`), or they could create a pre-paid record and claim it from
+a second account.
 
 **`lastUpdatedBy`** sits on the public document. A member's own edit records
 `self`, never their address; staff edits record the staff address, as
