@@ -3,7 +3,6 @@ import {
   findProfileByEmailIn,
   findRecordsByLegalName,
   carriesRolesAcross,
-  maskEmail,
   isProfileComplete,
   mergeAdditionalEmails,
   missingProfileFields,
@@ -196,22 +195,6 @@ describe('findRecordsByLegalName', () => {
     const rows = [row({ legalName: '' }), row({ uid: 'i2', legalName: undefined })]
     expect(findRecordsByLegalName(rows, '   ', 'uid-new')).toEqual([])
     expect(findRecordsByLegalName(rows, '', 'uid-new')).toEqual([])
-  })
-})
-
-describe('maskEmail', () => {
-  it('keeps enough to recognise your own address and no more', () => {
-    // Shown to whoever typed a matching legal name, which is public knowledge
-    // around a gym — so this must not become a way to look up a member's email.
-    expect(maskEmail('jane@example.com')).toBe('j•••@example.com')
-    expect(maskEmail('  JANE@Example.com ')).toBe('j•••@example.com')
-  })
-
-  it('gives nothing away for an address it cannot read', () => {
-    expect(maskEmail('')).toBe('•••')
-    expect(maskEmail(undefined)).toBe('•••')
-    expect(maskEmail('@nolocalpart.com')).toBe('•••')
-    expect(maskEmail('not-an-email')).toBe('•••')
   })
 })
 

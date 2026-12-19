@@ -4,6 +4,31 @@ All notable changes to KBC Scheduler are documented here.
 
 ---
 
+## [Unreleased] — 2026-12-19
+
+### Security
+- **Members' private details are private.** Email, phone, emergency contact, staff notes and signed waivers moved off `users/{uid}` — which every signed-in member can read, and always could — into a new `userPrivate/{uid}`, which only the member themselves and admins can. Supervisors keep names, passes and punches, and can still add a walk-in and record a waiver they witnessed; they can no longer read anyone's contact details. `DESIGN.md` has the full write-up.
+
+  It had to be a second document, not a hidden column: Firestore rules grant a whole document or none of it, and `users/{uid}` has to stay readable to everyone because setup searches it for a record to claim.
+
+- **The setup screen no longer hands out a member's contact details.** Typing a legal name and tapping *This is me* used to prefill that record's phone, contact email and emergency contact — so anyone who knew a member's full name could read them off the form. A claim by legal name now carries the membership and history and nothing private: the member enters their details fresh and signs the waivers again, and the old record's details stay where an admin can join them up. A claim by email — which the rules can verify — still carries everything. The masked email on the *Is this you?* card is gone too, replaced by when the member joined and last climbed.
+
+- **`lastUpdatedBy` no longer publishes a member's own address.** It recorded the writer's email on the public document, so every member who had ever edited their own profile had theirs on show. Their own edits now record `self`.
+
+### Changed
+- **admin-web** reads and writes both halves. Signed in as a supervisor it shows names, passes and punches, leaves contact columns blank, and refuses to save over them; adding, deleting and the two CSV imports need an admin, since they work by email.
+- The desk's member picker searches names, legal names included, and shows the legal name rather than the email.
+
+### Fixed
+- Removing a sign-in book entry could fail when it should have reset the member's last visit: it cleared `lastSignInAt` by writing `undefined`, which the Firestore SDK rejects. Profile writes now turn `undefined` into a field delete.
+
+### Deploy order
+1. `firestore.rules` (by hand — `deploy-rules.yml` still lacks permission). Additive: older app builds keep working.
+2. Merge — the app and admin-web deploy themselves.
+3. `scripts/migrate-private-fields.mjs`: dry run, then `--confirm --keep-field`, then `--confirm`.
+
+---
+
 ## [Unreleased] — 2026-09-11
 
 ### Changed
