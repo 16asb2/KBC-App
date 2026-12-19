@@ -1,6 +1,7 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -10,7 +11,7 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore'
-import { db } from '@/lib/firebase'
+import { auth, db } from '@/lib/firebase'
 import { nextAccessPass } from '@/domain/membership'
 import {
   findRecordsByLegalName,
@@ -18,29 +19,137 @@ import {
   mergeAdditionalEmails,
   normaliseEmail,
 } from '@/domain/memberProfile'
+import {
+  USER_PRIVATE_COLLECTION,
+  emailKeyOf,
+  lastUpdatedByFor,
+  mergePrivateFields,
+  splitProfileFields,
+  withEmailKey,
+  withoutPrivateFields,
+  type PrivateProfileFields,
+} from '@/domain/memberPrivacy'
 import type { EmergencyContact, UserProfile } from '@/types/member'
 
-// Same Firestore collection mobile/ reads and writes — the schema is shared
-// across both apps, so field shapes here (e.g. JSON-stringified nested
-// objects) must stay wire-compatible with mobile@1cdfada/services/firestore.ts.
+// A member's record is two documents: `users/{uid}`, which every signed-in
+// member can read, and `userPrivate/{uid}`, which only its owner and admins
+// can. domain/memberPrivacy.ts says which field goes where and why. Every
+// function here takes and returns one UserProfile, splitting on write and
+// joining on read, so nothing above this file handles the two documents.
+//
+// Field shapes (JSON-stringified nested objects) must stay wire-compatible with
+// admin-web/, which reads and writes the same documents.
 const USERS = 'users'
 
+type StoredProfile = Omit<UserProfile, 'uid'>
+
+function privateRef(uid: string) {
+  return doc(db, USER_PRIVATE_COLLECTION, uid)
+}
+
 /**
- * The indexed lookup: exact equality on the stored address.
+ * The private half of a record, or null if it has none yet.
  *
- * Cheap — one document read — and answers most sign-ins. It is only ever a
- * *fast path*, though, never a verdict: it matches only a record whose stored
- * address is already lower case, which is a property of whatever wrote it
- * rather than anything this app can assume. A miss means "ask properly", which
- * is what `findOrLinkProfile` does next.
+ * Only call this for a document the reader may see — their own, or anyone's
+ * for an admin. A refusal is raised rather than read as "nothing private":
+ * for the member's own record, a missing emergency contact sends them back
+ * through setup, and that should never happen because a read failed.
  */
-async function queryProfileByEmailExact(email: string): Promise<UserProfile | null> {
+async function readPrivate(uid: string): Promise<PrivateProfileFields | null> {
+  const snap = await getDoc(privateRef(uid))
+  return snap.exists() ? (snap.data() as PrivateProfileFields) : null
+}
+
+/**
+ * A write's values made fit for Firestore: `undefined` becomes a field delete.
+ *
+ * Callers use `undefined` to mean "clear this" (LogbookPage resetting
+ * lastSignInAt, for one). The SDK rejects it outright unless
+ * ignoreUndefinedProperties is set — and with that set it would silently skip
+ * the key, which is the opposite of what was asked.
+ */
+function forFirestore(fields: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(fields).map(([k, v]) => [k, v === undefined ? deleteField() : v]),
+  )
+}
+
+/** The fields of a brand-new document, with absent values left out entirely. */
+function defined(fields: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined))
+}
+
+/**
+ * Write the private half of a record, creating the document if need be.
+ *
+ * A merge, so it touches only the keys given. `emailKey` is recomputed
+ * whenever `email` is part of the write — see withEmailKey.
+ */
+async function writePrivate(uid: string, priv: Record<string, unknown>): Promise<void> {
+  if (Object.keys(priv).length === 0) return
+  await setDoc(
+    privateRef(uid),
+    forFirestore({ ...withEmailKey(priv), updatedAt: new Date().toISOString() }),
+    { merge: true },
+  )
+}
+
+/**
+ * The record filed under an address, joined to its private half.
+ *
+ * `firestore.rules` lets a member run exactly one query on `userPrivate`: an
+ * equality match on `emailKey` against the address their own Google sign-in
+ * carries. So this finds their record and cannot find anyone else's — which is
+ * what makes it safe to return the private fields along with it.
+ *
+ * A private document whose main record has gone is skipped, not adopted. That
+ * is what a legal-name claim leaves behind (see linkRecordToUid): the details
+ * are kept for an admin, and the membership they belonged to is already on
+ * somebody's account.
+ */
+async function queryRecordByEmailKey(email: string): Promise<UserProfile | null> {
+  const key = emailKeyOf(email)
+  if (!key) return null
+  const snap = await getDocs(
+    query(collection(db, USER_PRIVATE_COLLECTION), where('emailKey', '==', key), fsLimit(1)),
+  )
+  if (snap.empty) return null
+  const privSnap = snap.docs[0]
+  const mainSnap = await getDoc(doc(db, USERS, privSnap.id))
+  if (!mainSnap.exists()) return null
+  return mergePrivateFields(
+    { uid: privSnap.id, ...(mainSnap.data() as StoredProfile) },
+    privSnap.data() as PrivateProfileFields,
+  )
+}
+
+/**
+ * The same question asked of the main collection, for records not yet migrated.
+ *
+ * Until scripts/migrate-private-fields.mjs has run, a pre-registered record
+ * still carries its address on `users/{uid}`, and the query above cannot see
+ * it. This is the old lookup, kept for that window: the indexed exact match
+ * first, then a case-insensitive pass over the collection, since a record
+ * saved as `Jane@Example.com` is invisible to the first.
+ *
+ * Remove it once the migration has run — after that no main record holds an
+ * address, and this only costs a full collection read on every new sign-in.
+ */
+async function queryLegacyRecordByEmail(email: string): Promise<UserProfile | null> {
   const target = normaliseEmail(email)
   if (!target) return null
   const snap = await getDocs(query(collection(db, USERS), where('email', '==', target), fsLimit(1)))
-  if (snap.empty) return null
-  const docSnap = snap.docs[0]
-  return { uid: docSnap.id, ...(docSnap.data() as Omit<UserProfile, 'uid'>) }
+  if (!snap.empty) {
+    const docSnap = snap.docs[0]
+    return { uid: docSnap.id, ...(docSnap.data() as StoredProfile) }
+  }
+  return findProfileByEmailIn(await readAllMainRecords(), email)
+}
+
+/** Every main record exactly as stored, legacy private fields and all. */
+async function readAllMainRecords(): Promise<UserProfile[]> {
+  const snap = await getDocs(collection(db, USERS))
+  return snap.docs.map((docSnap) => ({ uid: docSnap.id, ...(docSnap.data() as StoredProfile) }))
 }
 
 /**
@@ -59,36 +168,71 @@ async function queryProfileByEmailExact(email: string): Promise<UserProfile | nu
  * policy — it is what makes the write legal. An imported supervisor found by
  * name comes across as an ordinary member and has to be re-granted.
  *
- * The address the record was filed under is kept in `additionalEmails` rather
- * than dropped. It is how the member appears on older receipts and in whatever
- * sheet the record came from, and it is the evidence for why this link happened
- * at all.
+ * `matchedBy` decides what else crosses, and it is the line this whole file
+ * turns on:
+ *
+ * - **'email'** — the member signed in with the address on the record, which
+ *   `firestore.rules` verifies for itself. That is proof of identity, so the
+ *   whole record crosses: roles, contact details, emergency contact, waivers.
+ *   The address it was filed under is kept in `additionalEmails` — it is how
+ *   the member appears on older receipts and in whatever sheet the record came
+ *   from.
+ * - **'legalName'** — the member typed a name, which is public knowledge
+ *   around a gym. The membership crosses (that is the point of claiming), but
+ *   nothing private does: not the phone, the old address, the emergency
+ *   contact, the staff notes or the signed waivers. Those stay in the old
+ *   `userPrivate` document, which this member cannot read, for an admin to
+ *   join up once they know who this is. The setup form collects fresh contact
+ *   details, and the waivers are signed again — by the person actually here.
+ *   Roles do not cross either; see saveSetupProfile.
  */
 async function linkRecordToUid(
   uid: string,
   record: UserProfile,
   google: { name: string; email: string; photo: string | null },
-  keepRoles: boolean,
-  extra: Partial<Omit<UserProfile, 'uid'>> = {},
+  matchedBy: 'email' | 'legalName',
+  extra: Partial<StoredProfile> = {},
 ): Promise<UserProfile> {
   const { uid: oldUid, ...stored } = record
   const now = new Date().toISOString()
-  const additional = mergeAdditionalEmails(stored.additionalEmails, stored.email, google.email)
+  const byEmail = matchedBy === 'email'
 
-  const linked: Omit<UserProfile, 'uid'> = {
-    ...stored,
+  // Legacy private fields still sitting on an unmigrated main record land in
+  // `carried` along with the private document's, so they can never be copied
+  // onto the new main record either way.
+  const { main: storedMain, priv: carried } = splitProfileFields(stored)
+  const { main: extraMain, priv: extraPriv } = splitProfileFields(extra)
+
+  const additional = byEmail
+    ? mergeAdditionalEmails(stored.additionalEmails, stored.email, google.email)
+    : []
+
+  const linked = {
+    ...storedMain,
     name: google.name,
-    email: google.email,
     photo: google.photo,
-    ...(keepRoles ? {} : { isAdmin: false, isSupervisor: false }),
-    ...(additional.length > 0 ? { additionalEmails: JSON.stringify(additional) } : {}),
-    ...extra,
+    ...(byEmail ? {} : { isAdmin: false, isSupervisor: false }),
+    ...extraMain,
     linkedFrom: oldUid,
-    lastUpdatedBy: google.email,
+    lastUpdatedBy: 'self',
     lastUpdatedAt: now,
-  }
+  } as StoredProfile
 
-  await setDoc(doc(db, USERS, uid), linked)
+  const linkedPrivate = defined(
+    withEmailKey({
+      ...(byEmail ? carried : {}),
+      email: google.email,
+      ...(additional.length > 0 ? { additionalEmails: JSON.stringify(additional) } : {}),
+      ...extraPriv,
+      updatedAt: now,
+    }),
+  )
+
+  // Main first: the rules check its linkedFrom against the old record's
+  // address, and the private document is plain self-registration once the
+  // main one exists.
+  await setDoc(doc(db, USERS, uid), defined(linked))
+  await setDoc(privateRef(uid), linkedPrivate)
 
   // The old document is now a copy of the one just written, and removing it is
   // part of the join rather than tidying afterwards: leaving it standing is the
@@ -110,7 +254,20 @@ async function linkRecordToUid(
       { cause: e },
     )
   }
-  return { uid, ...linked }
+
+  // An email claim copied the private half across too, so its old document is
+  // now a duplicate as well. Not fatal if it stays — private documents are
+  // listed nowhere, and the rules refuse the delete for one written before
+  // `emailKey` existed — so a failure is noted, not raised. A legal-name
+  // claim leaves it deliberately: see above.
+  if (byEmail) {
+    try {
+      await deleteDoc(privateRef(oldUid))
+    } catch (e) {
+      console.warn('[Profile] Left the old private record in place for', oldUid, e)
+    }
+  }
+  return mergePrivateFields({ uid, ...linked }, linkedPrivate as PrivateProfileFields)
 }
 
 /**
@@ -141,7 +298,10 @@ export async function findOrLinkProfile(
 ): Promise<UserProfile | null> {
   const docSnap = await getDoc(doc(db, USERS, uid))
   if (docSnap.exists()) {
-    return { uid, ...(docSnap.data() as Omit<UserProfile, 'uid'>) }
+    return mergePrivateFields(
+      { uid, ...(docSnap.data() as StoredProfile) },
+      await readPrivate(uid),
+    )
   }
 
   // A failed lookup used to be swallowed here and carried on with "no record
@@ -170,30 +330,31 @@ export async function findOrLinkProfile(
   console.log('[Profile] Linking', uid, 'to record', match.uid, 'by email')
   // Roles cross on an email match because firestore.rules can re-check it
   // against the linkedFrom record for itself.
-  return linkRecordToUid(uid, match, { name, email, photo }, true)
+  return linkRecordToUid(uid, match, { name, email, photo }, 'email')
 }
 
 /**
  * The record filed under an address, if there is one.
  *
- * The indexed query first, because it settles the common case in a single read.
- * A miss is not an answer, though — it matches only a record whose stored
- * address is already lower case — so the collection is read and compared
- * properly before concluding there is nothing.
+ * The private collection first: that is where every address lives once the
+ * migration has run, and the rules make the query reach only the member's own.
+ * The legacy lookup covers records the migration has not reached yet.
  */
 async function findRecordByEmail(email: string): Promise<UserProfile | null> {
-  const fast = await queryProfileByEmailExact(email)
-  if (fast) return fast
-  return findProfileByEmailIn(await getAllProfiles(), email)
+  return (await queryRecordByEmailKey(email)) ?? (await queryLegacyRecordByEmail(email))
 }
 
 /**
  * Every record filed under a legal name, for the setup form to offer.
  *
  * This is the lookup that actually finds returning members, and it deliberately
- * does not decide anything: it hands back what it found, masked, and the person
- * signing in says which is them. They are the only one who knows, and a wrong
- * guess hands somebody else's membership over.
+ * does not decide anything: it hands back what it found and the person signing
+ * in says which is them. They are the only one who knows, and a wrong guess
+ * hands somebody else's membership over.
+ *
+ * The records come back with nothing private on them — getAllProfiles strips
+ * any legacy copies still on the main documents — because the person asking has
+ * proved only that they can type a name.
  */
 export async function findRecordsForLegalName(
   uid: string,
@@ -218,7 +379,7 @@ export async function createSelfRegisteredProfile(
   preferredEmail?: string,
 ): Promise<UserProfile> {
   const now = new Date().toISOString()
-  const fresh: Omit<UserProfile, 'uid'> = {
+  const fresh: StoredProfile = {
     name,
     legalName,
     email,
@@ -239,8 +400,25 @@ export async function createSelfRegisteredProfile(
     ...(phone ? { phone } : {}),
     ...(preferredEmail ? { preferredEmail } : {}),
   }
-  await setDoc(doc(db, USERS, uid), fresh)
-  return { uid, ...fresh }
+  await createRecord(uid, fresh)
+  return { uid, ...fresh, emailKey: emailKeyOf(email) }
+}
+
+/**
+ * Write a brand-new record as its two documents.
+ *
+ * Main first. For self-registration the order does not matter to the rules,
+ * but for a supervisor adding a walk-in it does: a failure part-way should
+ * leave a member with no contact details on file — which setup will ask them
+ * for — rather than contact details belonging to no member at all.
+ */
+async function createRecord(uid: string, fresh: StoredProfile): Promise<void> {
+  const { main, priv } = splitProfileFields(fresh)
+  await setDoc(doc(db, USERS, uid), defined(main))
+  await setDoc(
+    privateRef(uid),
+    defined({ ...withEmailKey(priv), updatedAt: new Date().toISOString() }),
+  )
 }
 
 /**
@@ -251,12 +429,11 @@ export async function createSelfRegisteredProfile(
  * the only place a first-time profile is written, and the difference between
  * the two is the difference between keeping a membership and losing one.
  *
- * A chosen record keeps everything on it (see `linkRecordToUid`) with the
- * form's answers applied on top. The address the gym had on file becomes
- * `preferredEmail` — a member who signs in with a Google account but is reached
- * at another address is the ordinary case here, not an anomaly, and dropping
- * the old address would mean the gym could no longer contact the person it just
- * recognised.
+ * A chosen record keeps its membership and history (see `linkRecordToUid`)
+ * with the form's answers applied on top. Its private details do not cross —
+ * the old address, phone and emergency contact stay where only an admin can
+ * read them — so the contact details on the new record are exactly what the
+ * member typed into the form.
  */
 export async function saveSetupProfile(
   uid: string,
@@ -309,12 +486,9 @@ export async function saveSetupProfile(
   }
 
   console.log('[Profile] Joining', uid, 'to the record the member identified:', chosen.uid)
-  const onFile = normaliseEmail(chosen.email)
-  const preferred = form.preferredEmail?.trim() ||
-    chosen.preferredEmail ||
-    (onFile && onFile !== normaliseEmail(google.email) ? chosen.email : undefined)
+  const preferred = form.preferredEmail?.trim()
 
-  const typed: Partial<Omit<UserProfile, 'uid'>> = {
+  const typed: Partial<StoredProfile> = {
     legalName: form.legalName,
     emergencyContact: JSON.stringify(form.emergencyContact),
     profileReviewedAt: new Date().toISOString(),
@@ -339,7 +513,7 @@ export async function saveSetupProfile(
       isSupervisor: !!chosen.isSupervisor,
     })
   }
-  return linkRecordToUid(uid, chosen, google, false, typed)
+  return linkRecordToUid(uid, chosen, google, 'legalName', typed)
 }
 
 /**
@@ -389,11 +563,32 @@ export async function completeMemberProfile(
   )
 }
 
-export async function getAllProfiles(): Promise<UserProfile[]> {
-  const snap = await getDocs(collection(db, USERS))
+/**
+ * Every member, as the reader is allowed to see them.
+ *
+ * `withPrivate` is for admins only — the rules refuse anyone else a read of
+ * `userPrivate`, and the call fails rather than quietly returning less. Without
+ * it, private fields are stripped even where an unmigrated main record still
+ * carries them, so a supervisor's screens and the setup form's name lookup
+ * behave the same before the migration as after it.
+ */
+export async function getAllProfiles(
+  { withPrivate = false }: { withPrivate?: boolean } = {},
+): Promise<UserProfile[]> {
+  const [mains, privSnap] = await Promise.all([
+    readAllMainRecords(),
+    withPrivate ? getDocs(collection(db, USER_PRIVATE_COLLECTION)) : null,
+  ])
+  const privByUid = new Map(
+    (privSnap?.docs ?? []).map((d) => [d.id, d.data() as PrivateProfileFields]),
+  )
   return (
-    snap.docs
-      .map((docSnap) => ({ uid: docSnap.id, ...(docSnap.data() as Omit<UserProfile, 'uid'>) }))
+    mains
+      .map((m) =>
+        withPrivate
+          ? mergePrivateFields(m, privByUid.get(m.uid))
+          : (withoutPrivateFields(m) as UserProfile),
+      )
       // `name` is absent on a record written by hand rather than by this app or
       // admin-web/, and localeCompare on undefined throws. That used to cost one
       // row on the members screen; this list now also decides whether a member
@@ -403,40 +598,62 @@ export async function getAllProfiles(): Promise<UserProfile[]> {
   )
 }
 
+/**
+ * Change part of a member's record. Private fields go to `userPrivate/{uid}`,
+ * everything else to `users/{uid}` — callers pass one object and need not know.
+ *
+ * The private half is written first: when a supervisor records a waiver they
+ * witnessed, it is the waiver that matters, and the main record's timestamp
+ * only says that something changed.
+ *
+ * `undefined` clears a field — see forFirestore.
+ */
 export async function updateProfile(
   uid: string,
   updates: Partial<Omit<UserProfile, 'uid' | 'memberSince'>>,
   updatedByEmail: string,
 ): Promise<void> {
-  await updateDoc(doc(db, USERS, uid), {
-    ...updates,
-    lastUpdatedBy: updatedByEmail,
-    lastUpdatedAt: new Date().toISOString(),
-  })
+  const { main, priv } = splitProfileFields(updates)
+  await writePrivate(uid, priv)
+  await updateDoc(
+    doc(db, USERS, uid),
+    forFirestore({
+      ...main,
+      lastUpdatedBy: lastUpdatedByFor(auth.currentUser?.uid, uid, updatedByEmail),
+      lastUpdatedAt: new Date().toISOString(),
+    }),
+  )
 }
 
-export async function getProfileByUid(uid: string): Promise<UserProfile | null> {
+/** The member's own record, joined. Only for the signed-in member's own uid. */
+async function getProfileByUid(uid: string): Promise<UserProfile | null> {
   const docSnap = await getDoc(doc(db, USERS, uid))
   if (!docSnap.exists()) return null
-  return { uid, ...(docSnap.data() as Omit<UserProfile, 'uid'>) }
+  return mergePrivateFields({ uid, ...(docSnap.data() as StoredProfile) }, await readPrivate(uid))
 }
 
 /**
  * Manually create a new member profile (used by supervisors for walk-in / new members).
  * Generates a synthetic uid — the member can link a Google account later.
+ *
+ * Everything the desk collected goes in here, in one creation. A supervisor may
+ * create a walk-in's private document but not change it afterwards (the rules
+ * allow them a waiver and nothing else), so a follow-up update for the phone
+ * number would be refused.
  */
 export async function createNewMemberProfile(
   legalName: string,
   email: string,
   emergencyContact: EmergencyContact,
   createdByEmail: string,
+  extras: { preferredName?: string; phone?: string } = {},
 ): Promise<UserProfile> {
   const uid = `manual_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
   const now = new Date().toISOString()
-  const fresh: Omit<UserProfile, 'uid'> = {
+  const fresh: StoredProfile = {
     name: legalName,
     legalName,
-    email: email.toLowerCase().trim(),
+    email: normaliseEmail(email),
     photo: null,
     membershipAccessPass: 'none',
     membershipConfirmed: true,
@@ -447,14 +664,20 @@ export async function createNewMemberProfile(
     membershipStart: null,
     membershipExpiry: null,
     emergencyContact: JSON.stringify(emergencyContact),
+    ...(extras.preferredName ? { preferredName: extras.preferredName } : {}),
+    ...(extras.phone ? { phone: extras.phone } : {}),
     lastUpdatedBy: createdByEmail,
     lastUpdatedAt: now,
   }
-  await setDoc(doc(db, USERS, uid), fresh)
-  return { uid, ...fresh }
+  await createRecord(uid, fresh)
+  return { uid, ...fresh, emailKey: emailKeyOf(email) }
 }
 
-export async function deleteProfile(uid: string): Promise<void> {
+/**
+ * The main record only. Used for removing the old copy of a claimed record,
+ * where its private half is handled separately — see linkRecordToUid.
+ */
+async function deleteProfile(uid: string): Promise<void> {
   await deleteDoc(doc(db, USERS, uid))
 }
 

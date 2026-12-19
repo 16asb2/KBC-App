@@ -79,6 +79,36 @@ size, and the three largest, and writes nothing until `--confirm`.
 identically; re-run without it to reclaim the space. Every step is idempotent,
 so re-running is safe.
 
+## `migrate-private-fields.mjs`
+
+Moves members' private details off `users/{uid}` — which every signed-in member
+can read — into `userPrivate/{uid}`, which only the member and admins can:
+email, other addresses, phone, emergency contact, staff notes and signed
+waivers. It also sets `emailKey` (the address, trimmed and lower-cased), which
+is how setup finds a returning member's record, and replaces `lastUpdatedBy`
+with `self` wherever it holds the member's own address. See the *Private member
+details* section of `DESIGN.md`.
+
+Both the app and `admin-web/` read **both** shapes, so nothing breaks before
+this runs — but until it has, the details are still on the public document.
+
+**Deploy `firestore.rules` and the apps first.** Older app builds look for an
+address on `users/{uid}` and nowhere else.
+
+```bash
+node migrate-private-fields.mjs                          # dry run
+node migrate-private-fields.mjs --confirm --keep-field   # copy, keep the originals
+node migrate-private-fields.mjs --confirm                # copy and remove the originals
+```
+
+**Dry run by default** — it reports how many records still carry private
+fields, field by field, and how many `userPrivate` documents have no main record
+(left behind on purpose by a legal-name claim, for an admin to join up).
+
+A value already in `userPrivate` wins over the old copy on `users/`: the new
+app wrote it, later. `--keep-field` copies without removing; re-run without it
+to finish. Idempotent.
+
 Deploy the current app before or alongside the delete step: a build older than
 this change reads only the field.
 

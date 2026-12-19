@@ -174,22 +174,6 @@ export function carriesRolesAcross(
 }
 
 /**
- * An address shown to somebody who has typed a matching legal name, reduced to
- * what identifies it to its owner and to nobody else.
- *
- * The setup form has to show *something* about a matched record, or "is this
- * you?" cannot be answered. It must not show the address itself: the person
- * reading it has proved only that they can type a name, and a full address
- * would make the form a way of looking up any member's email.
- */
-export function maskEmail(email: string | undefined | null): string {
-  const value = normaliseEmail(email)
-  const at = value.indexOf('@')
-  if (at < 1) return '•••'
-  return `${value[0]}•••@${value.slice(at + 1)}`
-}
-
-/**
  * The other addresses on a record.
  *
  * Stored as a JSON *string* holding an array, not a native list — see the

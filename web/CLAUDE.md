@@ -70,6 +70,10 @@ src/
                           methods beside it, and isActiveMember(). Mirrored by
                           hand in admin-web/ and held to it by
                           memberSort.adminMirror.test.ts
+    memberPrivacy.ts    — which profile fields are private (PRIVATE_FIELDS)
+                          and live in userPrivate/{uid}, not users/{uid};
+                          split/merge helpers. Mirrored by hand in admin-web/
+                          and held to it by memberPrivacy.adminMirror.test.ts
     roles.ts            — isAdminFor()/isAdmin()/isPrivileged()
     signIn.ts           — hasSignedInToday(), passLabel()
     calendarEvent.ts    — event classification, timeline layout, gym-status-from-events
@@ -131,7 +135,16 @@ which pass someone bought with whether it had been approved. The pass is
 keeps an identical copy of the ids and labels, and `firestore.rules` gates
 `membershipConfirmed` specifically, so all three have to move together.
 
-**Data-format constraint — keep `JSON.stringify()` on nested `users/{uid}` fields.** `emergencyContact`, `additionalEmails` and `pendingMembership` are stored as JSON-*stringified strings*, not native Firestore maps. This originated as a workaround for the old Expo app's hand-rolled REST decoder, which is now gone — but it still binds, for two reasons that aren't going away:
+**A member's record is two documents.** `users/{uid}` is readable by every
+signed-in member; `userPrivate/{uid}` (email, phone, emergency contact, notes,
+waivers) only by the member and admins. `services/profiles.ts` splits every
+write and joins every read, so the rest of the app handles one `UserProfile` —
+in which every private field may simply be absent, because the reader is a
+supervisor. Load others' private fields only for admins
+(`getAllProfiles({ withPrivate: true })`). See `domain/memberPrivacy.ts` and
+the *Private member details* section of `DESIGN.md`.
+
+**Data-format constraint — keep `JSON.stringify()` on nested member fields.** `emergencyContact`, `additionalEmails` and `pendingMembership` are stored as JSON-*stringified strings*, not native Firestore maps. This originated as a workaround for the old Expo app's hand-rolled REST decoder, which is now gone — but it still binds, for two reasons that aren't going away:
 
 1. **`admin-web/` reads them the same way** (`JSON.parse(u.emergencyContact || '{}')`), and it's still live.
 2. **Every existing production document is already in that format.** Switching to native maps would silently produce a mixed-format collection, and this app's own readers (`JSON.parse`) would throw on the new-format docs.

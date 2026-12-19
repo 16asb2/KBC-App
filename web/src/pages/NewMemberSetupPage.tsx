@@ -4,7 +4,7 @@ import { OnboardingHeader } from '@/components/OnboardingHeader'
 import { KBC, tint } from '@/constants/theme'
 import { useAuth } from '@/context/AuthContext'
 import { useProfile } from '@/context/ProfileContext'
-import { carriesRolesAcross, maskEmail, parseEmergencyContact } from '@/domain/memberProfile'
+import { carriesRolesAcross, parseEmergencyContact } from '@/domain/memberProfile'
 import {
   completeMemberProfile,
   findRecordsForLegalName,
@@ -85,17 +85,23 @@ export function NewMemberSetupPage() {
     }
   }
 
-  /** Step 2 — adopt a record, prefilling everything it already knows. */
+  /**
+   * Step 2 — adopt a record, prefilling its names and nothing else.
+   *
+   * This used to prefill the record's phone, contact address and emergency
+   * contact too — which put them on the screen of anyone who could type the
+   * member's legal name. Those are private (domain/memberPrivacy.ts) and do not
+   * cross on a name claim at all; the member enters them fresh below.
+   */
   function claim(record: UserProfile) {
-    const ec = parseEmergencyContact(record.emergencyContact)
     setChosen(record)
     setLegalName(record.legalName || legalName)
     setPreferredName(record.preferredName ?? '')
-    setMemberPhone(record.phone ?? '')
-    setContactEmail(record.preferredEmail || record.email || user?.email || '')
-    setEcName(ec?.name ?? '')
-    setEcRelation(ec?.relationship ?? '')
-    setEcPhone(ec?.phone ?? '')
+    setMemberPhone('')
+    setContactEmail(user?.email ?? '')
+    setEcName('')
+    setEcRelation('')
+    setEcPhone('')
     setStep('details')
   }
 
@@ -199,10 +205,10 @@ export function NewMemberSetupPage() {
                 ? 'We already have a member on file under that name. Is this you?'
                 : `We have ${candidates.length} members on file under that name. Which one is you?`}
             </p>
-            {/* Masked, never the address itself. Whoever is reading this has
-                proved only that they can type a name — and a name is public
-                knowledge around a gym — so a full address would turn this
-                screen into a way of looking up any member's email. */}
+            {/* Nothing private, not even a masked address. Whoever is reading
+                this has proved only that they can type a name — and a name is
+                public knowledge around a gym. When and how recently the member
+                climbed is enough for the real one to recognise themselves. */}
             <ul className="mt-4 space-y-3">
               {candidates.map((c) => {
                 const keepsRoles = carriesRolesAcross(c)
@@ -214,10 +220,18 @@ export function NewMemberSetupPage() {
                       className="w-full rounded-2xl border-2 border-transparent bg-white p-4 text-left shadow-sm hover:border-neutral-300"
                     >
                       <p className="text-[15px] font-bold text-black">{c.legalName}</p>
-                      <p className="mt-0.5 text-[13px] text-neutral-500">{maskEmail(c.email)}</p>
                       {c.memberSince && (
-                        <p className="mt-1 text-[12px] text-neutral-400">
+                        <p className="mt-0.5 text-[13px] text-neutral-500">
                           Member since {new Date(c.memberSince).getFullYear()}
+                        </p>
+                      )}
+                      {c.lastSignInAt && (
+                        <p className="mt-0.5 text-[12px] text-neutral-400">
+                          Last in{' '}
+                          {new Date(c.lastSignInAt).toLocaleDateString(undefined, {
+                            month: 'long',
+                            year: 'numeric',
+                          })}
                         </p>
                       )}
                       <span
@@ -226,16 +240,18 @@ export function NewMemberSetupPage() {
                       >
                         This is me
                       </span>
-                      {/* Everything on the record comes across. The two staff
-                          flags are the exception and cannot be otherwise — see
-                          carriesRolesAcross — so say so here rather than let a
-                          supervisor find out by missing their buttons. */}
-                      {!keepsRoles && (
-                        <span className="mt-2 block text-[12px] leading-4 text-neutral-500">
-                          Your membership and history come across. Staff permissions don’t — a KBC
-                          admin re-grants those, and will see that this record had them.
-                        </span>
-                      )}
+                      {/* Say what crosses before they choose, rather than let
+                          them find out from an empty form or missing buttons.
+                          Private details never cross on a name (see
+                          linkRecordToUid); staff flags never do either — see
+                          carriesRolesAcross. */}
+                      <span className="mt-2 block text-[12px] leading-4 text-neutral-500">
+                        Your membership, passes and history come across. Contact details and
+                        signed waivers stay private to that record — you’ll enter them again and
+                        re-sign.
+                        {!keepsRoles &&
+                          ' Staff permissions don’t come across either — a KBC admin re-grants those, and will see that this record had them.'}
+                      </span>
                     </button>
                   </li>
                 )
@@ -265,9 +281,9 @@ export function NewMemberSetupPage() {
                 className="mb-5 rounded-[14px] p-4 text-[13px] leading-5"
                 style={{ backgroundColor: tint(KBC.cyan), color: '#0b4b57' }}
               >
-                <strong>Welcome back, {chosen.legalName}.</strong> We’ve filled in what we hold for
-                you — check it over and add anything missing. Your membership, passes and history
-                stay exactly as they are.
+                <strong>Welcome back, {chosen.legalName}.</strong> Your membership, passes and
+                history stay exactly as they are. For your privacy, the contact details on that
+                record aren’t shown here — please enter them below.
               </div>
             )}
 

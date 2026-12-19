@@ -108,6 +108,8 @@ The `HoldIcon` component in `components/badge-icon.tsx` renders 40 different cli
 | **Move `isAdmin` to Firestore?** | Currently hardcoded in `constants/admins.ts` — can't change without a rebuild. Plan is to add `isAdmin` field to member docs and bootstrap via Firebase Console. Needs to happen before wider distribution. |
 | **Calendar ACL management in-app?** | Write operations no longer require per-user calendar sharing (v0.5). Read access still requires the calendar to be publicly readable or individually shared. In-app ACL grant/revoke (tied to the supervisor toggle) would be a polish improvement but is no longer blocking. |
 | **Calendar writes are guarded client-side only** | The Worker hands the same `calendar.events` token to any signed-in user, and who may create or delete a session is checked in `web/src/services/calendar.ts` before the call. Firestore rules cannot guard Google Calendar, so a member could take a token the Worker gave them and call the Calendar API directly. The fix is to move writes behind the Worker — it would hold the scope, verify the caller's Firebase ID token, and enforce the role itself — so no browser ever holds a write-capable token. Deferred: it turns the Worker from one endpoint into a real API. |
+| **Private member details — phase 2** | `users/{uid}` no longer *needs* to hold anything private (see *Private member details* below), but nothing yet stops a client writing it there. Once `scripts/migrate-private-fields.mjs` has run and old app builds have aged out: add a rule refusing the private fields on `users/{uid}`, drop the legacy clause in `recordEmailIsCallers`, and drop the legacy email lookups in `services/profiles.ts` and `admin-web/`. |
+| **Join a legal-name claim to its old private record** | A name claim moves a membership but leaves the old record's contact details and waivers in `userPrivate/{oldUid}` (by design — a name proves nothing). The new record's `linkedFrom` points at it, but no screen offers an admin a one-click merge yet; it is a manual copy. |
 | **Punch pass vs membership model** | Both exist but the distinction isn't fully enforced in the UI. What exactly can punch pass holders do vs full members? |
 | **Boulder seasons** | A `seasons` collection exists in Firestore but the UI for managing season transitions (archiving old boulders, starting a new season) is not built yet. |
 | **Waiver versioning** | The waiver is stored as a flag on the member doc but there's no version tracking. If the waiver text changes, existing members won't be prompted to re-sign. |
@@ -402,3 +404,55 @@ expanding browser chrome cannot clip the layout (see `layout/AppShell.tsx`).
 The swipe hook does not `preventDefault`, so it never fights Safari's scrolling.
 Auth persistence already falls back from IndexedDB to localStorage, which is
 what Safari private browsing needs.
+
+---
+
+## Private member details (v0.10)
+
+A member's record is two documents:
+
+- **`users/{uid}`** — names, access pass, punches, roles, dates, sign-in
+  history. Readable by every signed-in member.
+- **`userPrivate/{uid}`** — `email` and its lookup key `emailKey`,
+  `additionalEmails`, `preferredEmail`, `phone`, `emergencyContact`,
+  `additionalComments`, `waiverMembership`, `waiverLiability`. Readable by the
+  member and admins only. `web/src/domain/memberPrivacy.ts` holds the list;
+  `admin-web/` keeps a hand copy, held to it by a test.
+
+**Why two documents.** Firestore rules grant a whole document or none of it —
+no rule can show a member's name while hiding their phone. And `users/{uid}`
+has to stay readable by every member: setup searches it for a record to claim
+before the person signing in has one. So anything on it was visible to the
+whole membership, and worse, the claim-by-legal-name screen used to *prefill*
+a matched record's phone and emergency contact — anyone who knew a member's
+full name could read them off the form.
+
+**Who reaches what.**
+
+| | `users/{uid}` | `userPrivate/{uid}` |
+|---|---|---|
+| The member | read, limited write | read, write (not `emailKey` to another address) |
+| Another member | read | — |
+| Supervisor | read, write | create a walk-in's (`manual_*`); write a waiver they witnessed; never read |
+| Admin | read, write | read, write, delete |
+| Someone signing in | read | find the one record filed under their own verified address |
+
+**Claiming a record.** By email: the rules verify the address against
+`emailKey`, so it is proof of identity and the whole record crosses, private
+half and roles included. By legal name: a name is public knowledge, so the
+membership crosses and nothing private does — the old contact details and
+waivers stay in `userPrivate/{oldUid}` for an admin, the member enters fresh
+details, and signs the waivers again.
+
+**`lastUpdatedBy`** sits on the public document. A member's own edit records
+`self`, never their address; staff edits record the staff address, as
+`amendedBy` already does.
+
+**Rollout.** Additive first: rules that accept the address in either place,
+apps that read both shapes and write only the new one, then
+`scripts/migrate-private-fields.mjs`. Phase 2 (an open question above) closes
+the old shape off once nothing writes it.
+
+**Still visible to every member,** by design: names, pass and its dates,
+punches, roles, member-since and last sign-in. Staff addresses appear in
+`amendedBy` and in the sign-in book.

@@ -44,14 +44,21 @@ export function MembersPage() {
   // No role check here: App.tsx only renders this route behind
   // RequireRole check={isPrivileged}, and firestore.rules is the real bound on
   // who may read the collection either way.
+  //
+  // Keyed on viewerIsAdmin because that decides whether the private half is
+  // read: an admin's view loaded before their profile had arrived would
+  // otherwise stay a supervisor's view.
   useEffect(() => {
     loadMembers()
-  }, [])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- loadMembers reads viewerIsAdmin, the only input that matters
+  }, [viewerIsAdmin])
 
   async function loadMembers(): Promise<UserProfile[]> {
     setLoading(true)
     try {
-      const members = await getAllProfiles()
+      // Admins read and edit whole records; nobody else may read the private
+      // half, and the rules would refuse it if asked.
+      const members = await getAllProfiles({ withPrivate: viewerIsAdmin })
       setAllMembers(members)
       return members
     } catch (e) {

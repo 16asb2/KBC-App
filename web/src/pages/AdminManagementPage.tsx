@@ -21,7 +21,9 @@ export function AdminManagementPage() {
 
   useEffect(() => {
     if (!viewerIsAdmin) return
-    getAllProfiles()
+    // Admins only, so the private half comes too: the super-admin is
+    // recognised by address, and the list shows each member's.
+    getAllProfiles({ withPrivate: true })
       .then(setMembers)
       .catch((e) => console.warn('Failed to load members:', e))
       .finally(() => setLoading(false))
@@ -32,7 +34,7 @@ export function AdminManagementPage() {
   async function toggleAdmin(member: UserProfile) {
     if (!user?.email) return
     if (member.uid === profile?.uid) return
-    if (member.email.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase()) return
+    if ((member.email ?? '').toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase()) return
 
     const newValue = !member.isAdmin
     const name = member.preferredName || member.name
@@ -77,7 +79,7 @@ export function AdminManagementPage() {
         <div className="divide-y divide-neutral-100 overflow-hidden rounded-2xl bg-white shadow-sm">
           {members.map((member) => {
             const isSelf = member.uid === profile?.uid
-            const isSuperAdmin = member.email.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase()
+            const isSuperAdmin = (member.email ?? '').toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase()
             const isLocked = isSelf || isSuperAdmin
             const hasAdmin = isAdmin(member.email, member.isAdmin)
             const displayName = member.preferredName || member.name

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { KBC } from '@/constants/theme'
-import { createNewMemberProfile, updateProfile } from '@/services/profiles'
+import { createNewMemberProfile } from '@/services/profiles'
 import type { EmergencyContact, UserProfile } from '@/types/member'
 import { Modal } from './Modal'
 
@@ -45,15 +45,16 @@ export function NewMemberModal({
     setSaving(true)
     try {
       const ec: EmergencyContact = { name: en, relationship: er, phone: ep }
-      const newMember = await createNewMemberProfile(ln, em, ec, createdByEmail)
-      const extras: Partial<UserProfile> = {}
       const pn = preferredName.trim()
       const mp = memberPhone.trim()
-      if (pn) extras.preferredName = pn
-      if (mp && mp !== '1') extras.phone = mp.startsWith('+') ? mp : `+${mp}`
-      if (Object.keys(extras).length) await updateProfile(newMember.uid, extras, createdByEmail)
+      // Passed into the creation rather than written after it: a supervisor
+      // may create a walk-in's private details but not edit them afterwards.
+      const newMember = await createNewMemberProfile(ln, em, ec, createdByEmail, {
+        preferredName: pn || undefined,
+        phone: mp && mp !== '1' ? (mp.startsWith('+') ? mp : `+${mp}`) : undefined,
+      })
 
-      setCreated({ ...newMember, ...extras })
+      setCreated(newMember)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Something went wrong.')
     } finally {
