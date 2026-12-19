@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { KBC } from '@/constants/theme'
+import { type DirectoryView, displayName as nameOf, distinctLegalName } from '@/domain/memberDirectory'
 import { PASS_OPTIONS, accessPassLabel, addMonths, isDatedPass } from '@/domain/membershipPass'
 import {
   HALF_PUNCH,
@@ -36,6 +37,7 @@ type PendingMembership = { label: string; price: string; start: string; expiry: 
 // getUserLogs, each substantial enough to land as its own follow-up.
 export function MemberDetailModal({
   member,
+  view,
   canEditMembership,
   canDirectActivate,
   canEditSupervisor,
@@ -45,6 +47,11 @@ export function MemberDetailModal({
   onClose,
 }: {
   member: UserProfile
+  /**
+   * 'limited' is the supervisor's view: names, pass, punches and history, and
+   * nothing about the member's role. See domain/memberDirectory.ts.
+   */
+  view: DirectoryView
   canEditMembership: boolean
   canDirectActivate: boolean
   canEditSupervisor: boolean
@@ -78,7 +85,8 @@ export function MemberDetailModal({
   })()
   const pendingPunches = member.pendingPunches ?? 0
 
-  const displayName = member.preferredName || member.name
+  const displayName = nameOf(member)
+  const legalName = distinctLegalName(member)
   const passOption = PASS_OPTIONS.find((p) => p.id === selectedPass) ?? null
   const endDate = passOption ? addMonths(new Date(startDate), passOption.months) : null
 
@@ -136,11 +144,12 @@ export function MemberDetailModal({
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-base font-bold text-black">{displayName}</h2>
-            {member.isSupervisor && <Tag color={KBC.pink}>SUPER</Tag>}
+            {view === 'full' && member.isSupervisor && <Tag color={KBC.pink}>SUPER</Tag>}
           </div>
-          {member.legalName && member.legalName !== member.name && (
-            <p className="mt-0.5 text-xs text-neutral-500">Legal: {member.legalName}</p>
-          )}
+          {/* Compared against the name shown above, not the account name: a
+              member going by a preferred name would otherwise hide a legal
+              name that differs from it. */}
+          {legalName && <p className="mt-0.5 text-xs text-neutral-500">Legal: {legalName}</p>}
         </div>
         <button type="button" onClick={onClose} className="text-lg text-neutral-400">
           ✕

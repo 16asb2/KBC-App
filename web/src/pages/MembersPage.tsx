@@ -7,6 +7,12 @@ import { KBC } from '@/constants/theme'
 import { useAuth } from '@/context/AuthContext'
 import { useProfile } from '@/context/ProfileContext'
 import { isAdmin } from '@/domain/roles'
+import {
+  directoryViewFor,
+  displayName,
+  distinctLegalName,
+  matchesDirectorySearch,
+} from '@/domain/memberDirectory'
 import { MEMBER_SORTS, type MemberSortId, isActiveMember, sortMembers } from '@/domain/memberSort'
 import { isDatedPass } from '@/domain/membershipPass'
 import { checkAndClearLapsedPass, getAllProfiles, updateProfile } from '@/services/profiles'
@@ -40,6 +46,9 @@ export function MembersPage() {
   const [history, setHistory] = useState<{ member: UserProfile; kind: HistoryKind } | null>(null)
 
   const viewerIsAdmin = isAdmin(user?.email, profile?.isAdmin)
+  // Admins see and edit everything; supervisors see names, passes and punches
+  // and edit nothing here. See domain/memberDirectory.ts.
+  const view = directoryViewFor(viewerIsAdmin)
 
   // No role check here: App.tsx only renders this route behind
   // RequireRole check={isPrivileged}, and firestore.rules is the real bound on
@@ -72,19 +81,12 @@ export function MembersPage() {
     if (freshMember) setEditing(freshMember)
   }
 
-  // Both fields default to '' rather than being read straight off the record:
-  // a document written by hand can be missing either, and one of them would
-  // otherwise take out the whole directory (same reason getAllProfiles guards
-  // its sort).
-  const term = search.toLowerCase()
+  // matchesDirectorySearch treats a missing field as '' — a document written by
+  // hand can lack any of them, and one would otherwise take out the whole
+  // directory (same reason getAllProfiles guards its sort).
   const matchingSearch = useMemo(
-    () =>
-      allMembers.filter(
-        (m) =>
-          (m.name ?? '').toLowerCase().includes(term) ||
-          (m.email ?? '').toLowerCase().includes(term),
-      ),
-    [allMembers, term],
+    () => allMembers.filter((m) => matchesDirectorySearch(m, search, view)),
+    [allMembers, search, view],
   )
 
   // Counted against the search, not against the whole directory, so the number
@@ -124,7 +126,7 @@ export function MembersPage() {
         className="kbc-input"
         value={search}
         onChange={(e) => setSearch(e.target.value)}
-        placeholder="Search by name or email…"
+        placeholder={view === 'full' ? 'Search by name or email…' : 'Search by name…'}
       />
       {/* Smart Sort is the default and the leftmost option. The other two are
           here because it is a guess, however good — "who was in last" and plain
@@ -186,13 +188,17 @@ export function MembersPage() {
               </div>
               <div className="min-w-0 flex-1">
                 <p className="truncate text-[15px] font-semibold text-neutral-900">
-                  {m.preferredName || m.name}
-                  {m.isSupervisor && <span className="ml-1.5 text-xs font-bold" style={{ color: KBC.pink }}>(Super)</span>}
+                  {displayName(m)}
+                  {view === 'full' && m.isSupervisor && (
+                    <span className="ml-1.5 text-xs font-bold" style={{ color: KBC.pink }}>(Super)</span>
+                  )}
                 </p>
                 <p className="truncate text-xs text-neutral-500">
                   {isDatedPass(m.membershipAccessPass) && m.membershipExpiry
                     ? `Until ${formatDate(m.membershipExpiry)}`
-                    : m.email}
+                    : view === 'full'
+                      ? m.email
+                      : distinctLegalName(m)}
                 </p>
               </div>
               <PassBadge pass={m.membershipAccessPass} confirmed={m.membershipConfirmed} />
@@ -216,6 +222,7 @@ export function MembersPage() {
       {editing && (
         <MemberDetailModal
           member={editing}
+          view={view}
           canEditMembership={viewerIsAdmin}
           canDirectActivate={viewerIsAdmin}
           canEditSupervisor={viewerIsAdmin}
@@ -240,7 +247,7 @@ export function MembersPage() {
       {history && (
         <MemberHistoryModal
           uid={history.member.uid}
-          memberName={history.member.preferredName || history.member.name}
+          memberName={displayName(history.member)}
           kind={history.kind}
           onClose={() => setHistory(null)}
         />

@@ -4,6 +4,17 @@ All notable changes to KBC Scheduler are documented here.
 
 ---
 
+## [Unreleased] — 2026-12-19
+
+### Changed
+- **Supervisors see less of a member on the Members tab.** Preferred name, legal name, access pass, punches, and the sign-in and pass history behind them — and nothing else. The list no longer shows a member's email under their name (it shows their legal name when that differs), the search matches names only, and the Super tag is gone from their view. Nothing on the tab is editable by a supervisor, as before. Admins see and edit the whole record, unchanged.
+
+  The search narrowing is part of the point, not a side effect: a search that still matched on email would let a supervisor find an address's owner by typing it.
+
+  **This bounds the screen, not the data.** `firestore.rules` lets every signed-in member read every `users/{uid}` document — the setup flow needs it to find a pre-registered record to claim — so the hidden fields are still in what the browser downloads. Locking them is its own change; see the open question in `DESIGN.md`. Supervisors' desk work on the Home tab (signing members in, spending and donating punches, recording a purchase) is untouched.
+
+---
+
 ## [Unreleased] — 2026-09-11
 
 ### Changed
