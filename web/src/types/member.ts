@@ -20,11 +20,17 @@ export type EmergencyContact = {
   phone: string
 }
 
+// One member's record as the reader is allowed to see it. The fields marked
+// PRIVATE live in `userPrivate/{uid}`, not on `users/{uid}`, and are present
+// only for the member themselves and for admins — see domain/memberPrivacy.ts.
+// services/profiles.ts joins the two documents, so code reading a profile
+// should treat every PRIVATE field as possibly absent.
 export type UserProfile = {
   uid: string
   name: string // Google account name (locked)
   legalName?: string // legal name — admin-only editable; auto-set for manually created members
-  email: string // Google account email (locked)
+  email?: string // PRIVATE. Google account email (locked)
+  emailKey?: string // PRIVATE. `email` trimmed and lower-cased — the claim lookup's key
   photo: string | null
   membershipAccessPass: AccessPassId // which pass they hold
   membershipConfirmed: boolean // false = they recorded a purchase, an admin has yet to confirm it
@@ -38,15 +44,15 @@ export type UserProfile = {
   membershipStart: string | null // start of current paid period (ISO)
   membershipExpiry: string | null // end of current paid period (ISO)
   // Waivers — stored as JSON strings in Firestore (signed during onboarding)
-  waiverMembership?: string // JSON WaiverRecord — Share Purchase for Lifetime Membership
-  waiverLiability?: string // JSON WaiverRecord — Release of Liability
+  waiverMembership?: string // PRIVATE. JSON WaiverRecord — Share Purchase for Lifetime Membership
+  waiverLiability?: string // PRIVATE. JSON WaiverRecord — Release of Liability
   // User-editable profile fields
   preferredName?: string // display name override
-  additionalEmails?: string // JSON string[]
-  preferredEmail?: string // selected contact email
-  phone?: string // international format
-  emergencyContact?: string // JSON EmergencyContact
-  additionalComments?: string // free text for KBC staff
+  additionalEmails?: string // PRIVATE. JSON string[]
+  preferredEmail?: string // PRIVATE. selected contact email
+  phone?: string // PRIVATE. international format
+  emergencyContact?: string // PRIVATE. JSON EmergencyContact
+  additionalComments?: string // PRIVATE. free text for KBC staff
   pendingPunches?: number | null // total punch passes in purchase awaiting admin confirmation
   pendingMembership?: string | null // JSON { label, price, start, expiry } awaiting admin confirmation
   lastSignInAt?: string // ISO — last completed session sign-in (enforces 24h rule)
@@ -63,6 +69,9 @@ export type UserProfile = {
   // "this was a supervisor, check and re-grant", for an admin to act on. It is
   // a claim, not a credential — the member wrote it.
   claimedRoles?: string | null
+  // Who last wrote the main record: 'self' for the member's own edit, a staff
+  // address otherwise. Never the member's own address — this field is on the
+  // document everyone can read. See lastUpdatedByFor in domain/memberPrivacy.ts.
   lastUpdatedBy?: string
   lastUpdatedAt?: string
   // Id of the pre-registration profile this doc was copied from on first

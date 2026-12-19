@@ -42,6 +42,43 @@ service cloud.firestore {
       );
     }
 
+    // Admins only — not supervisors. Supervisors may not read a member's private
+    // details (userPrivate below), so the two roles need telling apart here.
+    function isAdminUser() {
+      return isAuthenticated() && (
+        isSuperAdmin() ||
+        (memberDocExists() && memberDoc().data.get('isAdmin', false) == true)
+      );
+    }
+
+    // The caller's address as userPrivate.emailKey stores it: lower-cased, and
+    // only if Google has verified it. '' otherwise, which no stored key equals
+    // — every rule below that matches on it also requires it be non-empty.
+    function tokenEmailKey() {
+      return request.auth != null &&
+             request.auth.token.get('email_verified', false) == true
+        ? request.auth.token.get('email', '').lower()
+        : '';
+    }
+
+    // Whether the record at users/{uid} is filed under the caller's own address.
+    //
+    // The address lives in userPrivate/{uid} now (see the match block below),
+    // but records the migration has not reached still carry it on the main
+    // document, so both are checked. `mainData` is that main document's data —
+    // passed in, because the callers hold it as different things (the linked
+    // record, or the record being deleted).
+    //
+    // Drop the first clause once scripts/migrate-private-fields.mjs has run:
+    // after that no main document holds an address.
+    function recordEmailIsCallers(uid, mainData) {
+      return tokenEmailKey() != '' && (
+        mainData.get('email', '').lower() == tokenEmailKey() ||
+        (exists(/databases/$(database)/documents/userPrivate/$(uid)) &&
+         get(/databases/$(database)/documents/userPrivate/$(uid)).data.get('emailKey', '') == tokenEmailKey())
+      );
+    }
+
     // Fields that only admins/supervisors may change on a boulder document.
     // Regular members can update any other field (grade votes,
     // badge votes, updatedAt, etc.) without restriction.
@@ -85,7 +122,8 @@ service cloud.firestore {
     // The flags are re-checked against the profile named by linkedFrom, which
     // must already exist and carry this user's email, so this can only carry
     // privileges across — never mint them. An attacker can't point linkedFrom
-    // at an admin's profile: the emails wouldn't match.
+    // at an admin's profile: the emails wouldn't match. The email is looked up
+    // where it lives — see recordEmailIsCallers.
     function linkSource() {
       return get(/databases/$(database)/documents/users/$(request.resource.data.linkedFrom));
     }
@@ -93,11 +131,10 @@ service cloud.firestore {
     function linksOwnExistingProfile(uid) {
       return isAuthenticated() &&
         request.auth.uid == uid &&
-        request.auth.token.get('email', '') != '' &&
         request.resource.data.get('linkedFrom', '') != '' &&
         request.resource.data.linkedFrom != uid &&
         exists(/databases/$(database)/documents/users/$(request.resource.data.linkedFrom)) &&
-        linkSource().data.get('email', '').lower() == request.auth.token.email.lower() &&
+        recordEmailIsCallers(request.resource.data.linkedFrom, linkSource().data) &&
         request.resource.data.get('isAdmin', false) == linkSource().data.get('isAdmin', false) &&
         request.resource.data.get('isSupervisor', false) == linkSource().data.get('isSupervisor', false);
     }
@@ -154,9 +191,8 @@ service cloud.firestore {
     // so a name-matched role would mean a stranger who knows an admin's full
     // legal name becomes an admin. The claimed record's flags are carried as
     // claimedRoles for a real admin to look at and grant.
-    function claimedByEmail() {
-      return request.auth.token.get('email', '') != '' &&
-        resource.data.get('email', '').lower() == request.auth.token.email.lower();
+    function claimedByEmail(uid) {
+      return recordEmailIsCallers(uid, resource.data);
     }
 
     function claimedByLegalName() {
@@ -169,7 +205,7 @@ service cloud.firestore {
       return isAuthenticated() &&
         memberDocExists() &&
         memberDoc().data.get('linkedFrom', '') == uid &&
-        (claimedByEmail() || claimedByLegalName());
+        (claimedByEmail(uid) || claimedByLegalName());
     }
 
     // A member may update their own access/purchase state as long as they
@@ -213,19 +249,85 @@ service cloud.firestore {
             .hasAny(['membershipAccessPass', 'membershipStart', 'membershipExpiry']));
     }
 
+    // ── Supervisors ───────────────────────────────────────────────────────────
+    // A supervisor runs the desk, and the desk writes to other members' records
+    // in exactly three ways (web/src/pages/HomePage.tsx, LogbookPage.tsx):
+    //
+    //   signing someone in        lastSignInAt
+    //   spending punches          punchPassRemaining, going down — their own
+    //                             punches, or donated from another member's
+    //   recording a purchase      the pass and its dates, pendingMembership,
+    //                             punches going up with pendingPunches — always
+    //                             left for an admin to confirm
+    //
+    // That is all this allows. It used to be `isSupervisorOrAdmin()` with no
+    // field list at all, which let any supervisor rewrite anyone's record —
+    // including setting isAdmin on their own, after which they were an admin,
+    // could read every member's private details, and could grant the same to
+    // whoever they liked.
+    //
+    // A purchase lands unconfirmed by construction, and confirming it is the
+    // admin's step, so both halves of that are closed: membershipConfirmed can
+    // only move to false, and a pending flag can be set but not cleared.
+    // Changing a dated pass or its dates must leave it unconfirmed — the same
+    // trap canSelfUpdateAccess() closes: membershipConfirmed rests at TRUE for
+    // anyone holding no pass, so a write that left it alone would otherwise
+    // read back as a confirmed membership. Punches may only go up while a
+    // pending confirmation stands, so none are granted in silence.
+    function isSupervisorDeskUpdate() {
+      let next = request.resource.data;
+      let changed = next.diff(resource.data).affectedKeys();
+      return changed.hasOnly([
+          'lastSignInAt', 'punchPassRemaining', 'pendingPunches',
+          'membershipAccessPass', 'membershipConfirmed', 'membershipStart',
+          'membershipExpiry', 'pendingMembership', 'lastUpdatedBy', 'lastUpdatedAt'
+        ]) &&
+        (!changed.hasAny(['membershipConfirmed']) || next.membershipConfirmed == false) &&
+        !(next.get('membershipConfirmed', true) == true &&
+          next.get('membershipAccessPass', 'none') in ['annual', '8month', '4month', '1month'] &&
+          changed.hasAny(['membershipAccessPass', 'membershipStart', 'membershipExpiry'])) &&
+        (next.get('punchPassRemaining', 0) <= resource.data.get('punchPassRemaining', 0) ||
+          next.get('pendingPunches', 0) is number && next.get('pendingPunches', 0) > 0) &&
+        (!changed.hasAny(['pendingPunches']) || next.get('pendingPunches', null) != null) &&
+        (!changed.hasAny(['pendingMembership']) || next.get('pendingMembership', null) != null);
+    }
+
+    // A walk-in added at the desk (NewMemberModal): a blank record holding no
+    // pass, no punches and no role. Anything they buy is then recorded through
+    // isSupervisorDeskUpdate(), pending an admin like every other purchase. A
+    // supervisor creating a record that already held a confirmed pass, or a
+    // role, could claim it themselves from a second Google account.
+    function isBlankNewMember() {
+      let next = request.resource.data;
+      return next.get('isAdmin', false) == false &&
+        next.get('isSupervisor', false) == false &&
+        next.get('membershipAccessPass', 'none') == 'none' &&
+        next.get('punchPassRemaining', 0) == 0 &&
+        next.get('pendingPunches', null) == null &&
+        next.get('pendingMembership', null) == null &&
+        next.get('membershipStart', null) == null &&
+        next.get('membershipExpiry', null) == null &&
+        next.get('linkedFrom', '') == '' &&
+        next.get('claimedRoles', null) == null;
+    }
+
     // ── users/{uid} ───────────────────────────────────────────────────────────
     match /users/{uid} {
       allow read:   if isAuthenticated();
-      // Supervisors/admins can create any profile; authenticated users can self-register
-      // as long as they don't grant themselves admin or supervisor privileges.
-      allow create: if isSupervisorOrAdmin() ||
+      // Admins can create any profile and supervisors a blank walk-in;
+      // authenticated users can self-register as long as they don't grant
+      // themselves admin or supervisor privileges.
+      allow create: if isAdminUser() ||
+                       (isSupervisorOrAdmin() && isBlankNewMember()) ||
                        (isAuthenticated() &&
                         request.auth.uid == uid &&
                         request.resource.data.get('isAdmin', false) == false &&
                         request.resource.data.get('isSupervisor', false) == false) ||
                        linksOwnExistingProfile(uid);
-      allow delete: if isSupervisorOrAdmin() || claimsThisRecord(uid);
-      allow update: if isSupervisorOrAdmin() ||
+      // Removing a member is an admin's call. Nothing at the desk deletes one.
+      allow delete: if isAdminUser() || claimsThisRecord(uid);
+      allow update: if isAdminUser() ||
+                       (isSupervisorOrAdmin() && isSupervisorDeskUpdate()) ||
                        (isAuthenticated() &&
                         request.auth.uid == uid &&
                         !touchesMemberPrivilegedFields()) ||
@@ -241,6 +343,69 @@ service cloud.firestore {
                         request.resource.data.membershipAccessPass == 'none' &&
                         request.resource.data.diff(resource.data).affectedKeys()
                           .hasOnly(['membershipAccessPass', 'lastUpdatedBy', 'lastUpdatedAt']));
+    }
+
+    // ── userPrivate/{uid} ─────────────────────────────────────────────────────
+    // The private half of a member's record: email (and its lookup key
+    // emailKey), other addresses, phone, emergency contact, staff notes and the
+    // signed waivers. web/src/domain/memberPrivacy.ts has the list.
+    //
+    // It is a document of its own because these rules grant whole documents.
+    // users/{uid} must be readable by every member — setup searches it for a
+    // pre-registered record to claim before its owner has an account — so
+    // anything kept there is visible to the whole membership.
+    //
+    //   read    the member, and admins. Supervisors do not: they see names,
+    //           passes and punches, which are on users/{uid}.
+    //   list    admins (the directory), or a single equality query on emailKey
+    //           for the caller's own verified address — that is how setup
+    //           finds a record filed under the address someone signed in with,
+    //           and it can return nobody else's.
+    //   create  the member for themselves; admins; a supervisor adding a
+    //           walk-in at the desk (manual_ ids only, which no Google account
+    //           ever has); or a supervisor recording a waiver they witnessed.
+    //   update  the member, admins, and a supervisor recording a waiver.
+    //   delete  admins, or a member removing the old copy of a record they
+    //           have just claimed by email — the copy already on their account.
+    //
+    // A member may not repoint emailKey at an address that is not theirs. It is
+    // how setup recognises a returning member, so a member who set theirs to a
+    // newcomer's address would have that newcomer joined to their record.
+    match /userPrivate/{uid} {
+      function isOwner() {
+        return isAuthenticated() && request.auth.uid == uid;
+      }
+
+      function filedUnderCallersEmail() {
+        return tokenEmailKey() != '' && resource.data.get('emailKey', '') == tokenEmailKey();
+      }
+
+      function keepsEmailKeyHonest() {
+        return request.resource.data.get('emailKey', tokenEmailKey()) == tokenEmailKey();
+      }
+
+      // What a supervisor may write: a waiver they witnessed, and the stamp.
+      function waiverKeysOnly(keys) {
+        return keys.hasOnly(['waiverMembership', 'waiverLiability', 'updatedAt']);
+      }
+
+      allow get:    if isOwner() || filedUnderCallersEmail() || isAdminUser();
+      // Written as a bare comparison, not via filedUnderCallersEmail(): a list
+      // rule is checked against the query, and only an equality on the field
+      // itself can satisfy it.
+      allow list:   if isAdminUser() ||
+                       (tokenEmailKey() != '' && resource.data.emailKey == tokenEmailKey());
+      allow create: if isAdminUser() ||
+                       (isOwner() && keepsEmailKeyHonest()) ||
+                       (isSupervisorOrAdmin() && uid.matches('manual_.*')) ||
+                       (isSupervisorOrAdmin() && waiverKeysOnly(request.resource.data.keys()));
+      allow update: if isAdminUser() ||
+                       (isOwner() &&
+                        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['emailKey']) ||
+                         keepsEmailKeyHonest())) ||
+                       (isSupervisorOrAdmin() &&
+                        waiverKeysOnly(request.resource.data.diff(resource.data).affectedKeys()));
+      allow delete: if isAdminUser() || (filedUnderCallersEmail() && !isOwner());
     }
 
     // ── logs/{id} ─────────────────────────────────────────────────────────────

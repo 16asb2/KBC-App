@@ -37,8 +37,12 @@ export function ProfileEditModal({
   const [ecRelation, setEcRelation] = useState(initialEc.relationship)
   const [ecPhone, setEcPhone] = useState(initialEc.phone)
 
+  // Present whenever this modal can open — on the member's own record, or for
+  // an admin — but typed optional, since a supervisor's view of a record has no
+  // private fields at all.
+  const accountEmail = profile.email ?? ''
   const [additionalEmails, setAdditionalEmails] = useState(parseAdditionalEmails(profile.additionalEmails))
-  const [preferredEmail, setPreferredEmail] = useState(profile.preferredEmail || profile.email)
+  const [preferredEmail, setPreferredEmail] = useState(profile.preferredEmail || accountEmail)
   const [newEmail, setNewEmail] = useState('')
 
   const [saving, setSaving] = useState(false)
@@ -48,7 +52,7 @@ export function ProfileEditModal({
     const e = newEmail.trim().toLowerCase()
     if (!e) return
     if (!e.includes('@')) return setErr('That does not look like an email address.')
-    if (e === profile.email.toLowerCase()) return setErr('That is already the Google account email.')
+    if (e === accountEmail.toLowerCase()) return setErr('That is already the Google account email.')
     if (additionalEmails.some((x) => x.toLowerCase() === e)) return setErr('That email is already listed.')
     setAdditionalEmails((prev) => [...prev, e])
     setNewEmail('')
@@ -58,7 +62,7 @@ export function ProfileEditModal({
   function removeEmail(email: string) {
     setAdditionalEmails((prev) => prev.filter((x) => x !== email))
     // Don't leave preferredEmail pointing at an address that no longer exists.
-    if (preferredEmail === email) setPreferredEmail(profile.email)
+    if (preferredEmail === email) setPreferredEmail(accountEmail)
   }
 
   async function save() {
@@ -72,7 +76,7 @@ export function ProfileEditModal({
         additionalComments: comments.trim(),
         additionalEmails: additionalEmails.length > 0 ? JSON.stringify(additionalEmails) : '',
         // Empty means "same as the Google account", so it isn't stored.
-        preferredEmail: preferredEmail !== profile.email ? preferredEmail : '',
+        preferredEmail: preferredEmail !== accountEmail ? preferredEmail : '',
         emergencyContact: ecFilled
           ? JSON.stringify({
               name: ecName.trim(),
@@ -90,7 +94,7 @@ export function ProfileEditModal({
     }
   }
 
-  const emailChoices = [profile.email, ...additionalEmails]
+  const emailChoices = [accountEmail, ...additionalEmails].filter(Boolean)
 
   return (
     <Modal onClose={onClose}>
@@ -121,7 +125,7 @@ export function ProfileEditModal({
       </Field>
 
       <SectionHeading>Contact</SectionHeading>
-      <Locked label="Google account email" value={profile.email} />
+      <Locked label="Google account email" value={accountEmail} />
       <Field label="Additional emails">
         {additionalEmails.length > 0 && (
           <ul className="mb-2 space-y-1">

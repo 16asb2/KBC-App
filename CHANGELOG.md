@@ -6,12 +6,31 @@ All notable changes to KBC Scheduler are documented here.
 
 ## [Unreleased] — 2026-12-19
 
+### Security
+- **Members' private details are private.** Email, phone, emergency contact, staff notes and signed waivers moved off `users/{uid}` — which every signed-in member can read, and always could — into a new `userPrivate/{uid}`, which only the member themselves and admins can. Supervisors keep names, passes and punches, and can still add a walk-in and record a waiver they witnessed; they can no longer read anyone's contact details. `DESIGN.md` has the full write-up.
+
+  It had to be a second document, not a hidden column: Firestore rules grant a whole document or none of it, and `users/{uid}` has to stay readable to everyone because setup searches it for a record to claim.
+
+- **The setup screen no longer hands out a member's contact details.** Typing a legal name and tapping *This is me* used to prefill that record's phone, contact email and emergency contact — so anyone who knew a member's full name could read them off the form. A claim by legal name now carries the membership and history and nothing private: the member enters their details fresh and signs the waivers again, and the old record's details stay where an admin can join them up. A claim by email — which the rules can verify — still carries everything. The masked email on the *Is this you?* card is gone too, replaced by when the member joined and last climbed.
+
+- **Supervisors can no longer make themselves admins.** `firestore.rules` let a supervisor write any field of any member's record, so one could set `isAdmin` on their own — and an admin can read everyone's private details and grant roles to anybody. A supervisor may now change another member's record only the ways the desk does: sign them in, spend punches (their own or donated), and record a purchase, which always lands pending for an admin to confirm. Roles, names, confirming or cancelling a purchase, adding punches without flagging them, and deleting a member are admin-only. A walk-in a supervisor adds must start blank — no pass, punches or role. In admin-web, editing a member and confirming or denying a pass now say they need an admin.
+
+- **`lastUpdatedBy` no longer publishes a member's own address.** It recorded the writer's email on the public document, so every member who had ever edited their own profile had theirs on show. Their own edits now record `self`.
+
 ### Changed
-- **Supervisors see less of a member on the Members tab.** Preferred name, legal name, access pass, punches, and the sign-in and pass history behind them — and nothing else. The list no longer shows a member's email under their name (it shows their legal name when that differs), the search matches names only, and the Super tag is gone from their view. Nothing on the tab is editable by a supervisor, as before. Admins see and edit the whole record, unchanged.
+- **Supervisors see less of a member on the Members tab.** Preferred name, legal name, access pass, punches, and the sign-in and pass history behind them — and nothing else. The list no longer shows a member's email under their name (it shows their legal name when that differs), the search matches names only, and the Super tag is gone from their view. Nothing on the tab is editable by a supervisor; admins see and edit the whole record, unchanged.
 
-  The search narrowing is part of the point, not a side effect: a search that still matched on email would let a supervisor find an address's owner by typing it.
+  The search narrowing is part of the point: a search that still matched on email would let a supervisor find an address's owner by typing it. The private fields themselves are now out of a supervisor's reach in `firestore.rules` (see *Security* above); this is the screen matching them.
+- **admin-web** reads and writes both halves. Signed in as a supervisor it shows names, passes and punches, leaves contact columns blank, and refuses to save over them; adding, deleting and the two CSV imports need an admin, since they work by email.
+- The desk's member picker searches names, legal names included, and shows the legal name rather than the email.
 
-  **This bounds the screen, not the data.** `firestore.rules` lets every signed-in member read every `users/{uid}` document — the setup flow needs it to find a pre-registered record to claim — so the hidden fields are still in what the browser downloads. Locking them is its own change; see the open question in `DESIGN.md`. Supervisors' desk work on the Home tab (signing members in, spending and donating punches, recording a purchase) is untouched.
+### Fixed
+- Removing a sign-in book entry could fail when it should have reset the member's last visit: it cleared `lastSignInAt` by writing `undefined`, which the Firestore SDK rejects. Profile writes now turn `undefined` into a field delete.
+
+### Deploy order
+1. `firestore.rules` (by hand — `deploy-rules.yml` still lacks permission). Additive: older app builds keep working.
+2. Merge — the app and admin-web deploy themselves.
+3. `scripts/migrate-private-fields.mjs`: dry run, then `--confirm --keep-field`, then `--confirm`.
 
 ---
 

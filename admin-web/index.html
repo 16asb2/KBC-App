@@ -1105,6 +1105,58 @@ async function signOut() { await auth.signOut(); driveToken = null; show('login-
 
 function normEmail(e) { return String(e||'').trim().toLowerCase(); }
 
+// ── PRIVATE MEMBER FIELDS ─────────────────────────────────────────────────────
+// A member's record is two documents. users/{uid} holds what every signed-in
+// member may see — names, pass, punches, roles. userPrivate/{uid} holds the
+// rest, and firestore.rules lets only the member and admins read it:
+// supervisors signed in here get names and passes, and blanks for these.
+//
+// Hand copy of web/src/domain/memberPrivacy.ts#PRIVATE_FIELDS, held to it by
+// memberPrivacy.adminMirror.test.ts there.
+const PRIVATE_FIELDS=['email','emailKey','additionalEmails','preferredEmail','phone','emergencyContact','additionalComments','waiverMembership','waiverLiability'];
+const USER_PRIVATE='userPrivate';
+function isPrivateField(k){ return PRIVATE_FIELDS.includes(k); }
+/** One write, divided between the two documents. emailKey follows email. */
+function splitMemberFields(fields){
+  const main={}, priv={};
+  Object.keys(fields).forEach(k=>{ (isPrivateField(k)?priv:main)[k]=fields[k]; });
+  if('email' in priv) priv.emailKey=normEmail(priv.email)||null;
+  return { main, priv };
+}
+/** The record as one object: the private document wins over any legacy copy
+ *  still on the main one, which is where the fields lived before the move. */
+function mergePrivate(main, priv){
+  const out=Object.assign({}, main);
+  if(priv) PRIVATE_FIELDS.forEach(k=>{ if(priv[k]!==undefined && priv[k]!==null) out[k]=priv[k]; });
+  return out;
+}
+function stripPrivate(m){ const out={}; Object.keys(m).forEach(k=>{ if(!isPrivateField(k)) out[k]=m[k]; }); return out; }
+function privateRef(uid){ return db.collection(USER_PRIVATE).doc(uid); }
+/** Write both halves of a change to an existing member, the private one only
+ *  if it has anything in it. Merged, so it touches only the keys given. */
+async function writeMember(uid, fields){
+  const { main, priv }=splitMemberFields(fields);
+  if(Object.keys(priv).length) await privateRef(uid).set(Object.assign(priv,{updatedAt:new Date().toISOString()}),{merge:true});
+  if(Object.keys(main).length) await db.collection('users').doc(uid).update(main);
+}
+/** Every member, joined to their private half if this admin may read it. */
+async function readAllMembers(){
+  const [usersSnap, privSnap]=await Promise.all([
+    db.collection('users').get(),
+    currentUser && currentUser.isAdmin ? db.collection(USER_PRIVATE).get() : null,
+  ]);
+  const privByUid=new Map((privSnap?privSnap.docs:[]).map(d=>[d.id,d.data()]));
+  return usersSnap.docs.map(d=>{
+    const m=Object.assign({uid:d.id}, d.data());
+    return currentUser && currentUser.isAdmin ? mergePrivate(m, privByUid.get(d.id)) : stripPrivate(m);
+  });
+}
+function adminOnly(what){
+  if(currentUser && currentUser.isAdmin) return true;
+  toast(what+' needs an admin. Supervisors can sign members in, spend punches and record purchases from the member app.', true);
+  return false;
+}
+
 /**
  * The record filed under an address, wherever in the directory it sits.
  *
@@ -1119,6 +1171,18 @@ function normEmail(e) { return String(e||'').trim().toLowerCase(); }
 async function findRecordByEmail(email) {
   const target = normEmail(email);
   if (!target) return null;
+  // Where the address lives now. The rules allow exactly this query — an
+  // equality on emailKey for the caller's own verified address — and it can
+  // find nobody else's record. A private document whose main record has gone
+  // is what a legal-name claim leaves behind; it is not adopted.
+  const priv = await db.collection(USER_PRIVATE).where('emailKey','==',target).limit(1).get();
+  if (!priv.empty) {
+    const pd = priv.docs[0];
+    const main = await db.collection('users').doc(pd.id).get();
+    if (main.exists) return mergePrivate(Object.assign({ uid: pd.id }, main.data()), pd.data());
+  }
+  // Records the migration has not reached still carry the address on the main
+  // document. Remove this half once scripts/migrate-private-fields.mjs has run.
   const fast = await db.collection('users').where('email','==',target).limit(1).get();
   if (!fast.empty) return Object.assign({ uid: fast.docs[0].id }, fast.docs[0].data());
   const all = await db.collection('users').get();
@@ -1170,16 +1234,21 @@ async function claimStaffRecord(user) {
   // What Google supplies is an identity — an address, a name, a photo — and
   // that is the whole of what may be overwritten here. The pass, the punches,
   // the dates, memberSince: none of it is any business of somebody signing in.
-  const linked = Object.assign({}, stored, {
+  const joined = Object.assign({}, stored, {
     name: user.displayName || stored.name || user.email,
     email: user.email,
     photo: user.photoURL || null,
     linkedFrom: oldUid,
-    lastUpdatedBy: user.email,
+    // 'self', never the address: this field is on the document every member
+    // can read. See web/src/domain/memberPrivacy.ts#lastUpdatedByFor.
+    lastUpdatedBy: 'self',
     lastUpdatedAt: now,
   }, others.length ? { additionalEmails: JSON.stringify(others) } : {});
+  // An email match is proof of identity, so the private half crosses whole.
+  const { main: linked, priv } = splitMemberFields(joined);
 
   await db.collection('users').doc(user.uid).set(linked);
+  await privateRef(user.uid).set(Object.assign(priv, { updatedAt: now }));
 
   // The original is now a copy of what was just written, and removing it is
   // part of the join rather than tidying afterwards: left standing it is a
@@ -1194,6 +1263,11 @@ async function claimStaffRecord(user) {
     console.error('[Auth] Joined', user.uid, 'but could not remove the old record', oldUid, e);
     setTimeout(() => toast('Your record was joined to this account, but the old copy could not be removed — you may be listed twice in the directory.', true), 1200);
   }
+  // Its private half is a copy now too. Listed nowhere, so a failure is noted
+  // rather than shown — and the rules refuse it for one written before
+  // emailKey existed.
+  try { await privateRef(oldUid).delete(); }
+  catch(e) { console.warn('[Auth] Left the old private record in place for', oldUid, e); }
   return linked;
 }
 
@@ -1221,7 +1295,10 @@ auth.onAuthStateChanged(async (user) => {
   }
   const isSuperAdmin = user.email === SUPER_ADMIN_EMAIL;
   if (!isSuperAdmin && (!profile || (!profile.isAdmin && !profile.isSupervisor))) { deny(); return; }
-  currentUser = { uid: user.uid, email: user.email, displayName: user.displayName };
+  // Admins see members' private details; supervisors get the panel without
+  // them, because the rules refuse a supervisor any read of userPrivate.
+  currentUser = { uid: user.uid, email: user.email, displayName: user.displayName,
+                  isAdmin: isSuperAdmin || !!(profile && profile.isAdmin) };
   document.getElementById('header-user').textContent = user.displayName || user.email;
   show('app-screen');
   setDefaultDates();
@@ -1553,6 +1630,7 @@ function accessPassCell(m, i) {
 }
 /** Confirms the pass a member recorded — the pass itself is already right. */
 async function confirmPass(i) {
+  if(!adminOnly('Confirming a pass')) return;
   const m=memberView[i];
   try {
     await db.collection('users').doc(m.uid).update({
@@ -1569,6 +1647,7 @@ async function confirmPass(i) {
  * wherever it was made.
  */
 async function denyPass(i) {
+  if(!adminOnly('Denying a pass')) return;
   const m=memberView[i], name=m.legalName||m.name||'this member';
   if(!confirm(`Deny ${name}'s ${accessPassName(m)}?\n\nThe pass is removed and they are left holding nothing.`)) return;
   try {
@@ -1837,6 +1916,8 @@ function previewImport() {
   importRows=[]; runBtn.disabled=true;
   if(!text){ out.innerHTML='<p style="color:var(--muted);font-size:13px">Nothing to preview yet.</p>'; return; }
 
+  // Rows are matched to members by email, which only an admin can see.
+  if(!currentUser || !currentUser.isAdmin){ out.innerHTML='<p style="color:#c0392b;font-size:13px">Importing members needs an admin: rows are matched by email, and members\' contact details are not visible to supervisors.</p>'; return; }
   const grid=parseCSV(text, detectDelimiter(text));
   if(grid.length<2){ out.innerHTML='<p style="color:#c0392b;font-size:13px">Needs a header row and at least one member.</p>'; return; }
 
@@ -2059,25 +2140,31 @@ async function runImport() {
   const now=new Date().toISOString();
   try {
     // Batched: a few hundred sequential writes is slow enough that an admin
-    // would reasonably think the page had hung. 400 leaves headroom under
-    // Firestore's 500-write batch limit.
-    for(let i=0;i<rows.length;i+=400){
+    // would reasonably think the page had hung. Each row is up to two writes
+    // now (main and private), so 200 rows leaves headroom under Firestore's
+    // 500-write batch limit.
+    for(let i=0;i<rows.length;i+=200){
       const batch=db.batch();
-      rows.slice(i,i+400).forEach(r=>{
+      rows.slice(i,i+200).forEach(r=>{
         const payload=importPayload(r,now);
+        // Each row is two documents — see PRIVATE MEMBER FIELDS. Both writes
+        // sit in the same batch, so a row is never half-imported.
         if(r.verdict==='update'){
           // Merged, not replaced: the stored record holds plenty no CSV carries.
-          batch.set(db.collection('users').doc(r.uid),
-            Object.assign({}, payload, { amendedBy:currentUser.email, amendedAt:now }),
-            { merge:true });
+          const { main, priv }=splitMemberFields(Object.assign({}, payload, { amendedBy:currentUser.email, amendedAt:now }));
+          batch.set(db.collection('users').doc(r.uid), main, { merge:true });
+          if(Object.keys(priv).length) batch.set(privateRef(r.uid), Object.assign(priv,{updatedAt:now}), { merge:true });
         } else {
-          batch.set(db.collection('users').doc(), Object.assign({
+          const ref=db.collection('users').doc();
+          const { main, priv }=splitMemberFields(Object.assign({
             name:r.email, membershipAccessPass:'none', membershipConfirmed:true, punchPassRemaining:0,
             membershipStart:null, membershipExpiry:null,
             isSupervisor:false, isAdmin:false, memberSince:now,
           }, payload, {
             email:r.email, createdAt:now, createdBy:currentUser.email,
           }));
+          batch.set(ref, main);
+          batch.set(privateRef(ref.id), Object.assign(priv,{updatedAt:now}));
         }
       });
       await batch.commit();
@@ -2132,8 +2219,10 @@ async function addMember() {
   const isSup  = document.getElementById('new-supervisor').checked;
   const isAdm  = document.getElementById('new-admin').checked;
   const ecObj  = (ecName||ecRel||ecPhone) ? JSON.stringify({name:ecName,relationship:ecRel,phone:ecPhone}) : null;
+  if (!adminOnly('Adding a member here')) return;
   try {
-    await db.collection('users').add({
+    const ref = db.collection('users').doc();
+    const { main, priv } = splitMemberFields({
       legalName: legal, name: preferred || legal,
       ...(preferred && { preferredName: preferred }),
       email, ...(phone && { phone }),
@@ -2152,6 +2241,10 @@ async function addMember() {
       // "nobody has ever touched this" for a record made seconds ago.
       amendedBy: currentUser.email, amendedAt: new Date().toISOString(),
     });
+    // Main first, so a failure part-way leaves a member missing contact
+    // details — which the app asks them for — rather than details for nobody.
+    await ref.set(main);
+    await privateRef(ref.id).set(Object.assign(priv, { updatedAt: new Date().toISOString() }));
     toast(`${legal} added!`);
     toggleAddForm();
     loadMembers();
@@ -2166,8 +2259,7 @@ async function loadMembers() {
     // the directory, missing from the backup, and — worse — invisible to the CSV
     // import's duplicate check, so re-importing the roster would have created
     // a second record for each of them.
-    const snap=await db.collection('users').get();
-    memberList=snap.docs.map(d=>({uid:d.id,...d.data()}));
+    memberList=await readAllMembers();
     // Once per load, not once per render: the ranks depend only on the records,
     // and renderMembersTable() runs on every keystroke in the search box.
     recomputeSmartRanks();
@@ -2192,6 +2284,9 @@ async function loadMembers() {
  * which imported rows are waiting on their member, without opening each one.
  */
 function memberGaps(m) {
+  // The emergency contact is private, so a supervisor's view has none for
+  // anybody — and would otherwise flag the whole directory as incomplete.
+  if(!currentUser || !currentUser.isAdmin) return [];
   let ec={}; try { ec=JSON.parse(m.emergencyContact||'{}')||{}; } catch {}
   const gaps=[];
   if(!String(m.legalName||'').trim()) gaps.push('legal name');
@@ -2501,6 +2596,10 @@ function onEditStartChange() {
 }
 async function saveEdit() {
   if (!editingMember) return;
+  // firestore.rules lets a supervisor change a member's record only the ways
+  // the desk does — sign-ins, punches, purchases pending an admin — all from
+  // the member app. Editing a record here is an admin's job.
+  if (!adminOnly('Editing a member')) return;
   const ecName=document.getElementById('edit-ec-name').value.trim();
   const ecRel=document.getElementById('edit-ec-rel').value.trim();
   const ecPhone=document.getElementById('edit-ec-phone').value.trim();
@@ -2545,21 +2644,29 @@ async function saveEdit() {
   updates.waiverLiability = signedAt
     ? JSON.stringify({ ...prevWaiver, signedAt:new Date(signedAt).toISOString(), signedBy:signedBy||legalName })
     : null;
-  try { await db.collection('users').doc(editingMember.uid).update(updates); toast('Member updated'); closeEditModal(); loadMembers(); }
+  try { await writeMember(editingMember.uid, updates); toast('Member updated'); closeEditModal(); loadMembers(); }
   catch(e) { toast('Error: '+e.message,true); }
 }
+/** Both halves. The private one first: only an admin may remove it, and a
+ *  supervisor stopped there leaves the member intact rather than half-gone. */
+async function deleteMemberRecord(uid) {
+  await privateRef(uid).delete();
+  await db.collection('users').doc(uid).delete();
+}
 async function deleteMember(i) {
+  if (!adminOnly('Deleting a member')) return;
   const m=memberView[i], name=m.legalName||m.name||'this member';
   if (!confirm(`Permanently delete "${name}"?\n\nThis cannot be undone.`)) return;
-  try { await db.collection('users').doc(m.uid).delete(); toast(`${name} removed`); loadMembers(); }
+  try { await deleteMemberRecord(m.uid); toast(`${name} removed`); loadMembers(); }
   catch(e) { toast('Error: '+e.message,true); }
 }
 async function deleteMemberFromModal() {
   if (!editingMember) return;
+  if (!adminOnly('Deleting a member')) return;
   const name=editingMember.legalName||editingMember.name||'this member';
   if (!confirm(`Permanently delete "${name}"?\n\nThis CANNOT be undone. All their data will be removed.`)) return;
   try {
-    await db.collection('users').doc(editingMember.uid).delete();
+    await deleteMemberRecord(editingMember.uid);
     toast(`${name} removed`);
     closeEditModal();
     loadMembers();
@@ -2901,6 +3008,8 @@ function previewPurchaseImport() {
     return;
   }
 
+  // Purchases are matched to members by email, which only an admin can see.
+  if(!currentUser || !currentUser.isAdmin){ out.innerHTML='<p style="color:#c0392b;font-size:13px">Importing purchases needs an admin: rows are matched to members by email, and members\' contact details are not visible to supervisors.</p>'; return; }
   const cell=(row,field)=>colOf[field]===undefined?'':String(row[colOf[field]]??'').trim();
   const byEmail=new Map();
   (memberList||[]).forEach(m=>{ const e=String(m.email||'').toLowerCase().trim(); if(e && !byEmail.has(e)) byEmail.set(e,m); });
@@ -3232,8 +3341,9 @@ async function backupAllToDrive() {
     // result is written to Drive named KBC_Backup_<date> and counted in its own
     // manifest, so a co-op of 2500 members got a file claiming 500 members and
     // nothing anywhere saying the other 2000 had been dropped.
-    const [usersSnap,logsSnap,bouldersSnap]=await Promise.all([db.collection('users').get(),db.collection('logs').get(),db.collection('boulders').get()]);
-    const users=usersSnap.docs.map(d=>({uid:d.id,...d.data()}));
+    // Members joined to their private half — an admin's backup is the whole
+    // record. A supervisor's has names and passes only, as the screen does.
+    const [users,logsSnap,bouldersSnap]=await Promise.all([readAllMembers(),db.collection('logs').get(),db.collection('boulders').get()]);
     const logs=logsSnap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(b.timestamp||'').localeCompare(a.timestamp||''));
     const boulders=bouldersSnap.docs.map(d=>({id:d.id,...d.data()})).filter(b=>!b.removed);
 

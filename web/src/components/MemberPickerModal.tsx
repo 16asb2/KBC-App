@@ -78,9 +78,9 @@ export function MemberPickerModal({
         .filter(
           (m) =>
             !q ||
-            (m.preferredName ?? m.name).toLowerCase().includes(q) ||
-            m.name.toLowerCase().includes(q) ||
-            m.email.toLowerCase().includes(q),
+            (m.preferredName ?? '').toLowerCase().includes(q) ||
+            (m.name ?? '').toLowerCase().includes(q) ||
+            (m.legalName ?? '').toLowerCase().includes(q),
         ),
     )
   }, [members, search, excludeUid, filter])
@@ -103,7 +103,7 @@ export function MemberPickerModal({
         className="kbc-input"
         value={search}
         onChange={(e) => setSearch(e.target.value)}
-        placeholder="Search by name or email…"
+        placeholder="Search by name…"
         autoFocus
       />
 
@@ -128,7 +128,13 @@ export function MemberPickerModal({
                     <p className="truncate text-[15px] font-semibold text-neutral-900">
                       {m.preferredName || m.name}
                     </p>
-                    <p className="truncate text-xs text-neutral-500">{m.email}</p>
+                    {/* The legal name rather than the address: this sheet is the desk's,
+                        supervisors included, and a member's email is not
+                        theirs to see. The legal name is what tells two
+                        Sams apart, and what the ID at the desk says. */}
+                    {m.legalName && m.legalName !== (m.preferredName || m.name) && (
+                      <p className="truncate text-xs text-neutral-500">{m.legalName}</p>
+                    )}
                   </div>
                   <span
                     className="shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold"
