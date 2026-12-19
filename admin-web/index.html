@@ -1153,7 +1153,7 @@ async function readAllMembers(){
 }
 function adminOnly(what){
   if(currentUser && currentUser.isAdmin) return true;
-  toast(what+' needs an admin — members\' contact details are not visible to supervisors.', true);
+  toast(what+' needs an admin. Supervisors can sign members in, spend punches and record purchases from the member app.', true);
   return false;
 }
 
@@ -1630,6 +1630,7 @@ function accessPassCell(m, i) {
 }
 /** Confirms the pass a member recorded — the pass itself is already right. */
 async function confirmPass(i) {
+  if(!adminOnly('Confirming a pass')) return;
   const m=memberView[i];
   try {
     await db.collection('users').doc(m.uid).update({
@@ -1646,6 +1647,7 @@ async function confirmPass(i) {
  * wherever it was made.
  */
 async function denyPass(i) {
+  if(!adminOnly('Denying a pass')) return;
   const m=memberView[i], name=m.legalName||m.name||'this member';
   if(!confirm(`Deny ${name}'s ${accessPassName(m)}?\n\nThe pass is removed and they are left holding nothing.`)) return;
   try {
@@ -2594,6 +2596,10 @@ function onEditStartChange() {
 }
 async function saveEdit() {
   if (!editingMember) return;
+  // firestore.rules lets a supervisor change a member's record only the ways
+  // the desk does — sign-ins, punches, purchases pending an admin — all from
+  // the member app. Editing a record here is an admin's job.
+  if (!adminOnly('Editing a member')) return;
   const ecName=document.getElementById('edit-ec-name').value.trim();
   const ecRel=document.getElementById('edit-ec-rel').value.trim();
   const ecPhone=document.getElementById('edit-ec-phone').value.trim();
@@ -2638,9 +2644,6 @@ async function saveEdit() {
   updates.waiverLiability = signedAt
     ? JSON.stringify({ ...prevWaiver, signedAt:new Date(signedAt).toISOString(), signedBy:signedBy||legalName })
     : null;
-  // A supervisor cannot read the private fields, so the form showed them
-  // blank — writing those blanks back would wipe the member's details.
-  if(!currentUser.isAdmin) PRIVATE_FIELDS.forEach(k=>delete updates[k]);
   try { await writeMember(editingMember.uid, updates); toast('Member updated'); closeEditModal(); loadMembers(); }
   catch(e) { toast('Error: '+e.message,true); }
 }

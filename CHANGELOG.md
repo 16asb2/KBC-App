@@ -13,6 +13,8 @@ All notable changes to KBC Scheduler are documented here.
 
 - **The setup screen no longer hands out a member's contact details.** Typing a legal name and tapping *This is me* used to prefill that record's phone, contact email and emergency contact — so anyone who knew a member's full name could read them off the form. A claim by legal name now carries the membership and history and nothing private: the member enters their details fresh and signs the waivers again, and the old record's details stay where an admin can join them up. A claim by email — which the rules can verify — still carries everything. The masked email on the *Is this you?* card is gone too, replaced by when the member joined and last climbed.
 
+- **Supervisors can no longer make themselves admins.** `firestore.rules` let a supervisor write any field of any member's record, so one could set `isAdmin` on their own — and an admin can read everyone's private details and grant roles to anybody. A supervisor may now change another member's record only the ways the desk does: sign them in, spend punches (their own or donated), and record a purchase, which always lands pending for an admin to confirm. Roles, names, confirming or cancelling a purchase, adding punches without flagging them, and deleting a member are admin-only. A walk-in a supervisor adds must start blank — no pass, punches or role. In admin-web, editing a member and confirming or denying a pass now say they need an admin.
+
 - **`lastUpdatedBy` no longer publishes a member's own address.** It recorded the writer's email on the public document, so every member who had ever edited their own profile had theirs on show. Their own edits now record `self`.
 
 ### Changed
