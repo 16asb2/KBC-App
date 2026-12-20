@@ -1,5 +1,21 @@
 @import 'tailwindcss';
 
+/* Dark behind everything. Safari on iPhone colours the strip under the status
+   bar, and the overscroll past either end, from the page background; left at
+   the default white, that strip showed as frosted white above the dark header. */
+html,
+body {
+  background-color: #0a0a0a;
+}
+
+/* For the screens outside AppShell (sign-in, setup, waivers): a dark band as
+   tall as the iPhone status bar, which sits over the page in the home-screen
+   app, so the page starts below it and the bar's white text stays readable.
+   env() is 0 everywhere else, so elsewhere this draws nothing. */
+.kbc-safe-top {
+  border-top: env(safe-area-inset-top) solid #0a0a0a;
+}
+
 @layer components {
   .kbc-input {
     @apply w-full rounded-[10px] border border-neutral-200 bg-white p-3 text-[15px] text-neutral-900 placeholder:text-neutral-400;

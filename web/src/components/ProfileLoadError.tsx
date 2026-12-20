@@ -25,7 +25,7 @@ export function ProfileLoadError({
   retrying: boolean
 }) {
   return (
-    <div className="min-h-svh bg-[#f2f2f2]">
+    <div className="kbc-safe-top min-h-svh bg-[#f2f2f2]">
       <OnboardingHeader />
       <div className="mx-auto max-w-xl px-6 py-8">
         <div className="rounded-[20px] p-6" style={{ backgroundColor: KBC.black }}>

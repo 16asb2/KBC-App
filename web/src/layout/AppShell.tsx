@@ -114,7 +114,12 @@ export function AppShell() {
     // just to reach the tabs. Pinning the shell to the viewport makes <main> the
     // only scroller. svh (not vh/dvh) is deliberate: it's the *small* viewport
     // height, so nothing hides behind mobile browser chrome as it expands.
-    <div className="flex h-svh flex-col overflow-hidden" style={{ backgroundColor: KBC.black }}>
+    // pt-[safe-area-inset-top]: the iPhone status bar sits over the page in the
+    // home-screen app (see index.html), so the header starts below it.
+    <div
+      className="flex h-svh flex-col overflow-hidden pt-[env(safe-area-inset-top)]"
+      style={{ backgroundColor: KBC.black }}
+    >
       <Header />
       <InstallPrompt />
       <div className="flex min-h-0 flex-1">

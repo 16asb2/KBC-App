@@ -82,7 +82,7 @@ export function WaiverPage() {
 
   if (!config) {
     return (
-      <div className="flex min-h-svh items-center justify-center">
+      <div className="kbc-safe-top flex min-h-svh items-center justify-center">
         <p className="text-neutral-500">Unknown waiver type.</p>
       </div>
     )
@@ -141,7 +141,7 @@ export function WaiverPage() {
   }
 
   return (
-    <div className="min-h-svh bg-[#f2f2f2]">
+    <div className="kbc-safe-top min-h-svh bg-[#f2f2f2]">
       {/* Only on a member's own waiver. A supervisor signing for somebody else
           came from inside the app and already has the Back button below; what
           they need is a way back to Home, not a way out of their session. */}
