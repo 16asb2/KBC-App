@@ -25,7 +25,7 @@ export function LoginPage() {
 
   return (
     <div
-      className="flex min-h-svh flex-col items-center justify-center gap-6 px-6 text-center"
+      className="kbc-safe-top flex min-h-svh flex-col items-center justify-center gap-6 px-6 text-center"
       style={{ backgroundColor: KBC.black }}
     >
       <img src="/kbc-logo.png" alt="" className="size-20 rounded-2xl" />
