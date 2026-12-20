@@ -13,6 +13,7 @@ import {
   isAllDayEvent,
   localDayStart,
 } from '@/domain/calendarEvent'
+import { defaultCreateKind } from '@/domain/calendarPermissions'
 import { useCalendarUser } from '@/hooks/useCalendarUser'
 import type { CalendarEvent } from '@/services/calendar'
 import { formatDayWithRelative, formatTime, isSameDay, startOfDay } from '@/utils/datetime'
@@ -206,6 +207,10 @@ export function CalendarPage() {
           actor={actor}
           onEdit={() => {
             setForm({ kind: 'edit', event: viewing })
+            setViewing(null)
+          }}
+          onJoin={() => {
+            setForm({ kind: defaultCreateKind(actor), joining: viewing })
             setViewing(null)
           }}
           onChanged={() => void reload()}

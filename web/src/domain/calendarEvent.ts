@@ -77,12 +77,14 @@ export function isRequestedEvent(summary: string | undefined): boolean {
 export type EventKind =
   /** A supervised climbing session — joinable. */
   | 'session'
-  /** A member's ask for a session no supervisor covers yet — joinable. */
-  | 'request'
   /**
-   * A member's own stretch inside supervised time: what joining a session at
-   * different hours, or a supervisor fulfilling part of a request, leaves for
-   * them. Not joinable — the supervisor's session beside it is what to join.
+   * A member's own climbing time: what someone who is not a supervisor puts on
+   * the calendar, whether or not a supervisor covers it. Joinable, like a
+   * session — joining adds an entry of your own beside it.
+   *
+   * Session requests used to be a kind of their own, which supervisors could
+   * fulfil. They were dropped for this; the ones still on the calendar read as
+   * climbing time.
    */
   | 'climber'
   /** Anything else on the calendar — informational, not joinable. */
@@ -95,7 +97,6 @@ export type EventKind =
  */
 export const EVENT_TYPE_FOR_KIND: Record<EventKind, string> = {
   session: 'session',
-  request: 'request',
   climber: 'climber',
   special: 'specialEvent',
 }
@@ -114,24 +115,23 @@ export function eventKind(event: CalendarEvent): EventKind {
   // "Garry" a climber entry, and neither title says so.
   const type = event.extendedProperties?.private?.type
   if (type === 'specialEvent') return 'special'
-  if (type === 'request') return 'request'
   if (type === 'session') return 'session'
-  if (type === 'climber') return 'climber'
-  if (isRequestedEvent(event.summary)) return 'request'
+  // A request from before they were dropped is someone's climbing time.
+  if (type === 'climber' || type === 'request') return 'climber'
+  if (isRequestedEvent(event.summary)) return 'climber'
   if (isSupervisorEvent(event.summary)) return 'session'
   return 'special'
 }
 
-/** True for the two kinds you can join, leave and be listed on. */
+/** True for the two kinds you can join: a supervised session or someone's climbing time. */
 export function isClimbSession(event: CalendarEvent): boolean {
   const kind = eventKind(event)
-  return kind === 'session' || kind === 'request'
+  return kind === 'session' || kind === 'climber'
 }
 
 export const EVENT_KIND_LABEL: Record<EventKind, string> = {
   session: 'Climb Session',
-  request: 'Session Request',
-  climber: 'Climbing Time',
+  climber: 'Climbing',
   special: 'Special Event',
 }
 
@@ -141,8 +141,6 @@ export function isAllDayEvent(e: CalendarEvent): boolean {
 
 export function eventColor(event: CalendarEvent): string {
   switch (eventKind(event)) {
-    case 'request':
-      return KBC.purple
     case 'session':
     case 'climber':
       return KBC.pink

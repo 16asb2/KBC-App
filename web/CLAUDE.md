@@ -78,10 +78,11 @@ src/
     signInBook.ts       — sign-in book filtering, day grouping, and the
                           lastSignInAt reset rule
     calendarSession.ts  — session rosters (participants ↔ event title), titles
-                          (generated vs. custom), the interval maths behind
-                          request reconciliation, and planJoin/planFulfil: what
-                          joining or fulfilling at your own hours creates
-    calendarPermissions.ts — who may join, fulfil, edit and delete an entry
+                          (generated vs. custom), and planMerge: which of a
+                          person's touching entries fold into one
+    calendarPermissions.ts — who may join, edit and delete an entry
+    entryDuration.ts    — a new entry's default length, and the last one each
+                          member chose (localStorage)
 
   services/      — Firestore + Calendar I/O (modular Firebase SDK)
     profiles.ts, logbook.ts, boulders.ts, climblog.ts, calendar.ts

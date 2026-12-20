@@ -4,6 +4,16 @@ All notable changes to KBC Scheduler are documented here.
 
 ---
 
+## [Unreleased] — 2026-12-20, schedule simplified
+
+### Changed
+- **No more session requests.** Members no longer request a session for supervisors to fulfil: they add their own climbing time (*+ Add My Climbing Time*), whether or not a supervisor covers it. Supervisors add supervised sessions as before. Requests already on the calendar now show as climbing time, without the purple, and their author can still edit or delete them. The *Fulfil this request* button and the "No supervisor on this session yet" note are gone.
+- **Joining adds your own entry.** *Join this session* opens the usual form with the session's hours filled in, which you can change. You get your own climbing time, or your own session if you're a supervisor, and the session you joined is left as it was. Climbing time can be joined too.
+- **Back-to-back entries merge.** When someone adds or moves an entry that overlaps or touches another of theirs of the same kind, the two become one: Brooke at 12–1, 1–3 and 3–4 becomes one 12–4 entry. A session and climbing time never merge with each other.
+
+### Added
+- **Duration instead of end time.** New entries are set by how long they run, starting at two hours. The app remembers the last duration each person used, on that device. An *End time* tab is still there, and is what editing and joining start on.
+
 ## [Unreleased] — 2026-12-20
 
 ### Added

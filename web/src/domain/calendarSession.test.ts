@@ -2,20 +2,16 @@ import { describe, expect, it } from 'vitest'
 import type { CalendarEvent, CalendarParticipant } from '@/services/calendar'
 import {
   buildTitle,
-  classifyOverlap,
   defaultTitleFor,
   hasSupervisor,
-  intersect,
-  planFulfil,
-  planJoin,
+  planMerge,
   resolveTitle,
-  splitByCoverage,
   titleAfterRosterChange,
+  touches,
   isParticipant,
   parseParticipants,
   participantsFor,
   reconstructParticipantsFromTitle,
-  subtractIntervals,
 } from './calendarSession'
 
 const sup: CalendarParticipant = { uid: 'u1', name: 'Artur', role: 'supervisor' }
@@ -168,90 +164,15 @@ describe('hasSupervisor', () => {
 // timezone-agnostic because it compares Date instants.
 const at = (h: number) => new Date(`2026-08-23T${String(h).padStart(2, '0')}:00:00Z`)
 const iv = (a: number, b: number) => ({ start: at(a), end: at(b) })
-const hours = (list: { start: Date; end: Date }[]) =>
-  list.map((i) => [i.start.getUTCHours(), i.end.getUTCHours()])
-
-describe('subtractIntervals', () => {
-  it('returns the whole span when nothing overlaps', () => {
-    expect(hours(subtractIntervals(at(10), at(14), [iv(16, 18)]))).toEqual([[10, 14]])
-  })
-
-  it('removes a covered middle, leaving two pieces', () => {
-    expect(hours(subtractIntervals(at(10), at(18), [iv(12, 14)]))).toEqual([
-      [10, 12],
-      [14, 18],
-    ])
-  })
-
-  it('trims the front when the overlap starts earlier', () => {
-    expect(hours(subtractIntervals(at(10), at(14), [iv(8, 12)]))).toEqual([[12, 14]])
-  })
-
-  it('trims the back when the overlap runs later', () => {
-    expect(hours(subtractIntervals(at(10), at(14), [iv(12, 16)]))).toEqual([[10, 12]])
-  })
-
-  it('returns nothing when fully covered', () => {
-    expect(subtractIntervals(at(10), at(14), [iv(8, 18)])).toEqual([])
-  })
-
-  it('handles several overlaps at once, regardless of the order given', () => {
-    const got = subtractIntervals(at(8), at(20), [iv(16, 18), iv(10, 12)])
-    expect(hours(got)).toEqual([
-      [8, 10],
-      [12, 16],
-      [18, 20],
-    ])
-  })
-
-  it('treats touching-but-not-overlapping as no overlap', () => {
-    expect(hours(subtractIntervals(at(10), at(14), [iv(14, 16)]))).toEqual([[10, 14]])
-  })
-})
-
-describe('classifyOverlap', () => {
-  const slot = iv(12, 16)
-
-  it('leaves a request that ends before the slot', () => {
-    expect(classifyOverlap(iv(8, 12), slot)).toBe('none')
-  })
-
-  it('leaves a request that starts after the slot', () => {
-    expect(classifyOverlap(iv(16, 20), slot)).toBe('none')
-  })
-
-  it('deletes a request the slot swallows', () => {
-    expect(classifyOverlap(iv(13, 15), slot)).toBe('contained')
-  })
-
-  it('treats an exactly-equal request as contained', () => {
-    expect(classifyOverlap(iv(12, 16), slot)).toBe('contained')
-  })
-
-  it('splits a request that extends past both ends', () => {
-    expect(classifyOverlap(iv(10, 18), slot)).toBe('spans')
-  })
-
-  it('trims the end of a request that started first', () => {
-    expect(classifyOverlap(iv(10, 14), slot)).toBe('trim-end')
-  })
-
-  it('trims the start of a request that runs later', () => {
-    expect(classifyOverlap(iv(14, 18), slot)).toBe('trim-start')
-  })
-})
 
 describe('titles', () => {
-  it('generates a request title with the marker once, after every name', () => {
-    expect(defaultTitleFor('request', [mem])).toBe('Garry (requested)')
-    expect(defaultTitleFor('request', [mem, { ...mem, uid: 'u9', name: 'Andy' }])).toBe(
-      'Garry + Andy (requested)',
-    )
-  })
-
   it('generates session and climber titles from the roster', () => {
     expect(defaultTitleFor('session', [sup, mem])).toBe('Artur (super) + Garry')
     expect(defaultTitleFor('climber', [mem])).toBe('Garry')
+  })
+
+  it('leaves a special event to be named by its author', () => {
+    expect(defaultTitleFor('special', [sup])).toBe('')
   })
 
   it('treats a blank or generated title as not custom', () => {
@@ -281,81 +202,39 @@ describe('titles', () => {
   })
 })
 
-describe('intersect / splitByCoverage', () => {
-  it('finds the shared stretch, and nothing for intervals that only touch', () => {
-    expect(intersect(iv(12, 16), iv(14, 18))).toEqual(iv(14, 16))
-    expect(intersect(iv(12, 14), iv(14, 18))).toBeNull()
-  })
-
-  it('cuts a span into covered and uncovered pieces', () => {
-    expect(splitByCoverage(iv(12, 18), [iv(14, 16)])).toEqual({
-      covered: [iv(14, 16)],
-      uncovered: [iv(12, 14), iv(16, 18)],
-    })
-  })
-
-  it('merges coverage from back-to-back sessions into one covered piece', () => {
-    expect(splitByCoverage(iv(13, 17), [iv(12, 15), iv(15, 18)])).toEqual({
-      covered: [iv(13, 17)],
-      uncovered: [],
-    })
+describe('touches', () => {
+  it('counts overlapping and back-to-back intervals, not ones with a gap', () => {
+    expect(touches(iv(12, 14), iv(13, 15))).toBe(true)
+    expect(touches(iv(12, 13), iv(13, 15))).toBe(true)
+    expect(touches(iv(12, 13), iv(14, 15))).toBe(false)
   })
 })
 
-describe('planJoin', () => {
-  const session = iv(16, 20)
+describe('planMerge', () => {
+  const c = (id: string, a: number, b: number) => ({ id, interval: iv(a, b) })
 
-  it('joins the roster at the same hours, whoever you are', () => {
-    expect(planJoin(session, iv(16, 20), false, [session])).toEqual({ kind: 'roster' })
-    expect(planJoin(session, iv(16, 20), true, [session])).toEqual({ kind: 'roster' })
+  it('leaves an entry alone when nothing of its owner touches it', () => {
+    expect(planMerge(iv(12, 13), [c('x', 15, 16)])).toEqual({ interval: iv(12, 13), absorbed: [] })
   })
 
-  it('opens a new supervised session for a supervisor at other hours', () => {
-    expect(planJoin(session, iv(17, 19), true, [session])).toEqual({ kind: 'newSession' })
+  it('joins back-to-back entries into one, either side', () => {
+    // Brooke at 12–1, 1–3 and 3–4 is one stretch of climbing, not three.
+    const got = planMerge(iv(13, 15), [c('a', 12, 13), c('b', 15, 16)])
+    expect(got.interval).toEqual(iv(12, 16))
+    expect(got.absorbed.sort()).toEqual(['a', 'b'])
   })
 
-  it('gives a member a climber entry inside supervised hours', () => {
-    expect(planJoin(session, iv(17, 19), false, [session])).toEqual({
-      kind: 'memberEntries',
-      climber: [iv(17, 19)],
-      requests: [],
+  it('swallows an overlapping entry and keeps the wider span', () => {
+    expect(planMerge(iv(12, 14), [c('a', 11, 13)])).toEqual({
+      interval: iv(11, 14),
+      absorbed: ['a'],
     })
   })
 
-  it('turns the part of a member\'s hours no supervisor covers into a request', () => {
-    expect(planJoin(session, iv(15, 19), false, [session])).toEqual({
-      kind: 'memberEntries',
-      climber: [iv(16, 19)],
-      requests: [iv(15, 16)],
-    })
-  })
-})
-
-describe('planFulfil', () => {
-  const request = iv(16, 20)
-
-  it('merges when the supervisor takes the exact hours', () => {
-    expect(planFulfil(request, iv(16, 20))).toEqual({ kind: 'merge' })
-  })
-
-  it('refuses hours that miss the request', () => {
-    expect(planFulfil(request, iv(10, 12))).toEqual({ kind: 'disjoint' })
-    expect(planFulfil(request, iv(20, 22))).toEqual({ kind: 'disjoint' })
-  })
-
-  it('keeps the shared stretch as the requester\'s entry and the rest as requests', () => {
-    expect(planFulfil(request, iv(17, 19))).toEqual({
-      kind: 'split',
-      climber: iv(17, 19),
-      remainders: [iv(16, 17), iv(19, 20)],
-    })
-  })
-
-  it('leaves no request when the supervisor covers all of it and more', () => {
-    expect(planFulfil(request, iv(15, 21))).toEqual({
-      kind: 'split',
-      climber: iv(16, 20),
-      remainders: [],
-    })
+  it('follows a chain that only touches once the span has grown', () => {
+    // 15–16 only touches 14–15, which only touches the target once 13–14 joins.
+    const got = planMerge(iv(12, 13), [c('far', 15, 16), c('mid', 14, 15), c('near', 13, 14)])
+    expect(got.interval).toEqual(iv(12, 16))
+    expect(got.absorbed.sort()).toEqual(['far', 'mid', 'near'])
   })
 })

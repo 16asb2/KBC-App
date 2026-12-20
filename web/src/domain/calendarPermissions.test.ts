@@ -5,7 +5,6 @@ import {
   canJoinEvent,
   defaultCreateKind,
   isOwnEvent,
-  primaryJoinAction,
   type CalendarActor,
 } from './calendarPermissions'
 import type { CalendarEvent } from '@/services/calendar'
@@ -30,8 +29,9 @@ const othersRequest = event('Andy (requested)', { type: 'request', createdByUser
 const special = event('Ladies Night', { type: 'specialEvent', createdByUserId: 'u_super' })
 
 describe('canJoinEvent', () => {
-  it('allows joining sessions and requests', () => {
+  it('allows joining sessions and climbing time, old requests included', () => {
     expect(canJoinEvent(session)).toBe(true)
+    expect(canJoinEvent(event('Andy', { type: 'climber', createdByUserId: 'u_other' }))).toBe(true)
     expect(canJoinEvent(ownRequest)).toBe(true)
   })
 
@@ -48,7 +48,7 @@ describe('canEditEvent / canDeleteEvent', () => {
     }
   })
 
-  it('lets a member change their own request', () => {
+  it('lets a member change their own old request, now read as climbing time', () => {
     expect(canEditEvent(ownRequest, member)).toBe(true)
     expect(canDeleteEvent(ownRequest, member)).toBe(true)
   })
@@ -104,27 +104,8 @@ describe('isOwnEvent', () => {
 })
 
 describe('defaultCreateKind', () => {
-  it('gives supervisors a session and everyone else a request', () => {
+  it('gives supervisors a session and everyone else their climbing time', () => {
     expect(defaultCreateKind(supervisor)).toBe('session')
-    expect(defaultCreateKind(member)).toBe('request')
-  })
-})
-
-describe('primaryJoinAction', () => {
-  it('offers members a join on sessions and requests', () => {
-    expect(primaryJoinAction(session, member)).toBe('join')
-    expect(primaryJoinAction(othersRequest, member)).toBe('join')
-  })
-
-  it('offers a supervisor a fulfil on a request, and a join on a session', () => {
-    expect(primaryJoinAction(ownRequest, supervisor)).toBe('fulfil')
-    expect(primaryJoinAction(session, supervisor)).toBe('join')
-  })
-
-  it('offers nothing on a special event or a climber entry', () => {
-    const climber = event('Garry', { type: 'climber', createdByUserId: 'u_member' })
-    expect(primaryJoinAction(special, member)).toBeNull()
-    expect(primaryJoinAction(climber, member)).toBeNull()
-    expect(primaryJoinAction(climber, supervisor)).toBeNull()
+    expect(defaultCreateKind(member)).toBe('climber')
   })
 })
