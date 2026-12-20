@@ -24,11 +24,6 @@ All six tabs have real content: Home, Schedule, Calendar, Members, Boulders (KBC
 The Home screen's supervisor conveniences are no longer among them — adding a new member, signing in an existing other climber, and punch donation are all ported. Punch donation is supervisor-only *by necessity* rather than by choice: it writes to two members' profiles, and `firestore.rules` permits a `users/{uid}` update only for yourself or as a supervisor, so a member attempting it would have the write rejected.
 
 - **Boulders → Personal mode**: logging climbs at non-KBC locations/problems. Self-contained (`personalProblems`, `climbLocations` collections); needs its own list/card/editor UI.
-- **Session fulfilment**: a supervisor can open a session and members can
-  request one, but mobile's `fulfillSessionRequest` — a supervisor adopting an
-  existing member request as their own slot — is not ported. Today they open a
-  session over the same time, and reconciliation trims the request away, which
-  reaches the same end state by a longer route.
 
 See git log for exact scope per commit.
 
@@ -82,8 +77,11 @@ src/
     climbLogFilter.ts   — climb filter/sort/date-grouping
     signInBook.ts       — sign-in book filtering, day grouping, and the
                           lastSignInAt reset rule
-    calendarSession.ts  — session rosters (participants ↔ event title) and the
-                          interval maths behind request reconciliation
+    calendarSession.ts  — session rosters (participants ↔ event title), titles
+                          (generated vs. custom), the interval maths behind
+                          request reconciliation, and planJoin/planFulfil: what
+                          joining or fulfilling at your own hours creates
+    calendarPermissions.ts — who may join, fulfil, edit and delete an entry
 
   services/      — Firestore + Calendar I/O (modular Firebase SDK)
     profiles.ts, logbook.ts, boulders.ts, climblog.ts, calendar.ts

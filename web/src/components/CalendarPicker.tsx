@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useSwipe } from '@/hooks/useSwipe'
 import { KBC } from '@/constants/theme'
-import { isEventOnDay, isRequestedEvent, isSupervisorEvent } from '@/domain/calendarEvent'
+import { eventKind, isEventOnDay } from '@/domain/calendarEvent'
 import type { CalendarEvent } from '@/services/calendar'
 import { isSameDay } from '@/utils/datetime'
 
@@ -80,11 +80,13 @@ export function CalendarPicker({
           if (!day) return <div key={`e-${i}`} className="aspect-square" />
           const isToday = isSameDay(day, today)
           const isSelected = !isToday && isSameDay(day, selectedDate)
-          const withSuper = allEvents.some((e) => isEventOnDay(e, day) && isSupervisorEvent(e.summary))
-          const withRequested = allEvents.some((e) => isEventOnDay(e, day) && isRequestedEvent(e.summary))
-          const withRegular = allEvents.some(
-            (e) => isEventOnDay(e, day) && !isSupervisorEvent(e.summary) && !isRequestedEvent(e.summary),
-          )
+          // By kind, not by title: titles can be edited, so a session may be
+          // called anything. A climber entry dots as a session — it is pink and
+          // always sits inside one.
+          const kinds = allEvents.filter((e) => isEventOnDay(e, day)).map(eventKind)
+          const withSuper = kinds.some((k) => k === 'session' || k === 'climber')
+          const withRequested = kinds.includes('request')
+          const withRegular = kinds.includes('special')
           return (
             <button
               key={day.toISOString()}

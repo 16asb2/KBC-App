@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { Modal } from '@/components/Modal'
 import { KBC } from '@/constants/theme'
-import { eventKind, isAllDayEvent } from '@/domain/calendarEvent'
+import { eventKind, isAllDayEvent, type EventKind } from '@/domain/calendarEvent'
 import { canDeleteEvent, type CalendarActor } from '@/domain/calendarPermissions'
+import { defaultTitleFor, participantsFor } from '@/domain/calendarSession'
 import {
   createSessionRequest,
   createSpecialEvent,
@@ -77,9 +78,20 @@ export function SessionFormModal({
   const editing = mode.kind === 'edit' ? mode.event : null
   // What is being edited decides the form, not how the modal was opened: a
   // special event needs its name and its all-day switch, a session does not.
-  const kind = editing ? eventKind(editing) : mode.kind
+  const kind: EventKind = mode.kind === 'edit' ? eventKind(mode.event) : mode.kind
   const isSpecial = kind === 'special'
   const isRequest = kind === 'request'
+  const isClimber = kind === 'climber'
+  /** What a new entry is called unless its author renames it. */
+  const generatedTitle = isSpecial
+    ? ''
+    : defaultTitleFor(kind, editing ? participantsFor(editing) : [
+        {
+          uid: user.uid,
+          name: user.name,
+          role: user.isAdmin ? 'admin' : user.isSupervisor ? 'supervisor' : 'member',
+        },
+      ])
 
   const initialAllDay = editing ? isAllDayEvent(editing) : false
   const initialStart = editing?.start.dateTime
@@ -98,7 +110,9 @@ export function SessionFormModal({
     if (initialAllDay && editing?.end.date) return `${shiftDay(editing.end.date, -1)}T00:00`
     return toLocalInput(initialEnd)
   })
-  const [summary, setSummary] = useState(isSpecial ? (editing?.summary ?? '') : '')
+  // Every kind's title is shown and editable. A new session or request starts
+  // with the one the app would generate, so leaving it alone changes nothing.
+  const [summary, setSummary] = useState(editing ? (editing.summary ?? '') : generatedTitle)
   const [description, setDescription] = useState(editing?.description ?? '')
   const [allDay, setAllDay] = useState(initialAllDay)
   const [saving, setSaving] = useState(false)
@@ -109,14 +123,16 @@ export function SessionFormModal({
       ? 'Edit special event'
       : isRequest
         ? 'Edit session request'
-        : 'Edit climbing session'
+        : isClimber
+          ? 'Edit your climbing time'
+          : 'Edit climbing session'
     : mode.kind === 'session'
       ? 'Open a climbing session'
       : mode.kind === 'request'
         ? 'Request a climbing session'
         : 'Add a special event'
 
-  const deleteLabel = isSpecial ? 'Delete Event' : 'Delete Session'
+  const deleteLabel = isSpecial ? 'Delete Event' : isClimber ? 'Delete Entry' : 'Delete Session'
   const canDelete = editing ? canDeleteEvent(editing, actor) : false
 
   async function submit() {
@@ -151,14 +167,20 @@ export function SessionFormModal({
             end: endValue,
             allDay,
             description,
-            ...(isSpecial ? { summary: summary.trim() } : {}),
+            summary: summary.trim(),
           },
           user,
         )
       } else if (mode.kind === 'session') {
-        await createSupervisorSession({ start: startValue, end: endValue, description }, user)
+        await createSupervisorSession(
+          { start: startValue, end: endValue, description, summary: summary.trim() },
+          user,
+        )
       } else if (mode.kind === 'request') {
-        await createSessionRequest({ start: startValue, end: endValue }, user)
+        await createSessionRequest(
+          { start: startValue, end: endValue, summary: summary.trim() },
+          user,
+        )
       } else {
         await createSpecialEvent(
           { summary: summary.trim(), start: startValue, end: endValue, allDay, description },
@@ -199,15 +221,21 @@ export function SessionFormModal({
         </p>
       )}
 
+      <Label>{isSpecial ? 'Event name' : 'Title'}</Label>
+      <input
+        className="kbc-input"
+        value={summary}
+        onChange={(e) => setSummary(e.target.value)}
+        placeholder={isSpecial ? 'e.g. Ladies Night' : generatedTitle}
+      />
+      {!isSpecial && (
+        <p className="mt-1 text-xs text-neutral-400">
+          Shown on the schedule. Leave it blank to use the names of who is coming.
+        </p>
+      )}
+
       {isSpecial && (
         <>
-          <Label>Event name</Label>
-          <input
-            className="kbc-input"
-            value={summary}
-            onChange={(e) => setSummary(e.target.value)}
-            placeholder="e.g. Ladies Night"
-          />
           <label className="mt-3 flex items-center gap-2 text-sm font-semibold text-neutral-700">
             <input type="checkbox" checked={allDay} onChange={(e) => setAllDay(e.target.checked)} />
             All-day event
@@ -236,7 +264,7 @@ export function SessionFormModal({
         </p>
       )}
 
-      {!isRequest && (
+      {!isRequest && !isClimber && (
         <>
           <Label>Notes (optional)</Label>
           <input

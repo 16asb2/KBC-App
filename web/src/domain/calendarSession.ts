@@ -1,4 +1,4 @@
-import { isSupervisorEvent, stripRoleMarkers } from '@/domain/calendarEvent'
+import { isSupervisorEvent, stripRoleMarkers, type EventKind } from '@/domain/calendarEvent'
 import type { CalendarEvent, CalendarParticipant } from '@/services/calendar'
 
 // Pure logic behind calendar sessions, ported from the helpers embedded in
@@ -70,6 +70,55 @@ export function isParticipant(event: CalendarEvent, uid: string): boolean {
   return participantsFor(event).some((p) => p.uid === uid)
 }
 
+// ─── Titles ──────────────────────────────────────────────────────────────────
+//
+// An entry's title is generated from its roster until someone edits it by hand.
+// From then on `customTitle: 'true'` in its private properties says so, and a
+// join or leave keeps the title as written: the roster is still shown in the
+// app, and rebuilding the title would throw the edit away on the first join.
+// Classification never depends on the title of an entry the app wrote — the
+// stored `type` decides — so a title can say anything.
+
+/** What the app would title an entry of this kind with this roster. */
+export function defaultTitleFor(kind: EventKind, participants: CalendarParticipant[]): string {
+  if (kind === 'request') {
+    const names = participants.map((p) => p.name).join(' + ')
+    return names ? `${names} (requested)` : '(requested)'
+  }
+  return buildTitle(participants)
+}
+
+export function hasCustomTitle(event: CalendarEvent): boolean {
+  return event.extendedProperties?.private?.customTitle === 'true'
+}
+
+/**
+ * The title to store, and whether it counts as custom.
+ *
+ * Blank means "use the default". A title equal to the default is not custom
+ * either, so retyping the generated title hands it back to the roster.
+ */
+export function resolveTitle(
+  typed: string | undefined,
+  kind: EventKind,
+  participants: CalendarParticipant[],
+): { summary: string; custom: boolean } {
+  const fallback = defaultTitleFor(kind, participants)
+  const trimmed = typed?.trim() ?? ''
+  if (!trimmed || trimmed === fallback) return { summary: fallback, custom: false }
+  return { summary: trimmed, custom: true }
+}
+
+/** The title an entry should carry once its roster has changed. */
+export function titleAfterRosterChange(
+  event: CalendarEvent,
+  kind: EventKind,
+  participants: CalendarParticipant[],
+): string {
+  if (hasCustomTitle(event) && event.summary) return event.summary
+  return defaultTitleFor(kind, participants)
+}
+
 /** True once nobody with supervisor or admin role is left on the event. */
 export function hasSupervisor(participants: CalendarParticipant[]): boolean {
   return participants.some((p) => p.role === 'supervisor' || p.role === 'admin')
@@ -130,4 +179,80 @@ export function classifyOverlap(request: Interval, slot: Interval): OverlapKind 
   if (request.start < slot.start && request.end > slot.end) return 'spans'
   if (request.start < slot.start) return 'trim-end'
   return 'trim-start'
+}
+
+export function sameInterval(a: Interval, b: Interval): boolean {
+  return a.start.getTime() === b.start.getTime() && a.end.getTime() === b.end.getTime()
+}
+
+/** The stretch two intervals share, or null when they only touch or miss. */
+export function intersect(a: Interval, b: Interval): Interval | null {
+  const start = a.start > b.start ? a.start : b.start
+  const end = a.end < b.end ? a.end : b.end
+  return start < end ? { start, end } : null
+}
+
+/** `span` cut into the pieces `coverage` covers and the pieces it leaves bare. */
+export function splitByCoverage(
+  span: Interval,
+  coverage: Interval[],
+): { covered: Interval[]; uncovered: Interval[] } {
+  const uncovered = subtractIntervals(span.start, span.end, coverage)
+  const covered = subtractIntervals(span.start, span.end, uncovered)
+  return { covered, uncovered }
+}
+
+// ─── Joining and fulfilling at different times ───────────────────────────────
+
+export type JoinPlan =
+  /** Same hours as the entry: go on its roster, as joining always did. */
+  | { kind: 'roster' }
+  /** A supervisor at other hours: open a supervised session of their own. */
+  | { kind: 'newSession' }
+  /**
+   * A member at other hours: a climber entry for each stretch a supervisor
+   * covers, and a request for each stretch nobody does.
+   */
+  | { kind: 'memberEntries'; climber: Interval[]; requests: Interval[] }
+
+/**
+ * What joining `entry` for `chosen` hours should create.
+ *
+ * `coverage` is every supervised session around those hours — not only the
+ * one being joined, so time that runs on into the next supervisor's slot is
+ * covered rather than requested.
+ */
+export function planJoin(
+  entry: Interval,
+  chosen: Interval,
+  privileged: boolean,
+  coverage: Interval[],
+): JoinPlan {
+  if (sameInterval(entry, chosen)) return { kind: 'roster' }
+  if (privileged) return { kind: 'newSession' }
+  const { covered, uncovered } = splitByCoverage(chosen, coverage)
+  return { kind: 'memberEntries', climber: covered, requests: uncovered }
+}
+
+export type FulfilPlan =
+  /** The supervisor takes the request's exact hours: it becomes their session. */
+  | { kind: 'merge' }
+  /** The supervisor's hours miss the request entirely — nothing to fulfil. */
+  | { kind: 'disjoint' }
+  /**
+   * Two entries: the supervisor's session at their hours, and the requester's
+   * climber entry for the stretch it shares with the request. Whatever of the
+   * request the supervisor does not cover stays a request.
+   */
+  | { kind: 'split'; climber: Interval; remainders: Interval[] }
+
+export function planFulfil(request: Interval, slot: Interval): FulfilPlan {
+  if (sameInterval(request, slot)) return { kind: 'merge' }
+  const shared = intersect(request, slot)
+  if (!shared) return { kind: 'disjoint' }
+  return {
+    kind: 'split',
+    climber: shared,
+    remainders: subtractIntervals(request.start, request.end, [slot]),
+  }
 }

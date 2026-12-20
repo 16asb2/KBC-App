@@ -182,7 +182,11 @@ export function TimelineView({
             )}
 
             {positioned.map((event) => {
-              const special = eventKind(event) === 'special'
+              const kind = eventKind(event)
+              const special = kind === 'special'
+              // A climber entry is drawn in outline: pink like the session it
+              // sits in, but plainly not a supervised session itself.
+              const outlined = kind === 'climber'
               return (
                 <button
                   key={event.id}
@@ -191,7 +195,7 @@ export function TimelineView({
                     e.stopPropagation()
                     onEventPress?.(event)
                   }}
-                  className="absolute overflow-hidden rounded-md border-l-4 border-black/20 p-1.5 text-left"
+                  className={`absolute overflow-hidden rounded-md border-l-4 p-1.5 text-left ${outlined ? 'border' : 'border-black/20'}`}
                   style={{
                     top: event.top,
                     height: Math.max(event.height - 2, 18),
@@ -199,17 +203,24 @@ export function TimelineView({
                     // columns exact while still separating neighbours visually.
                     left: `calc(${(event.column / event.numColumns) * 100}% + ${event.column === 0 ? 0 : COLUMN_GAP_PX}px)`,
                     width: `calc(${(event.span / event.numColumns) * 100}% - ${event.column === 0 ? COLUMN_GAP_PX : COLUMN_GAP_PX * 2}px)`,
-                    backgroundColor: eventColor(event),
+                    backgroundColor: outlined ? KBC.white : eventColor(event),
+                    ...(outlined ? { borderColor: eventColor(event) } : {}),
                     // Narrow events sit above wide ones, so a short request
                     // inside a long session is never covered by it.
                     zIndex: 10 - Math.min(event.span, 9),
                   }}
                 >
-                  <p className="line-clamp-2 text-xs font-bold text-white">
+                  <p
+                    className="line-clamp-2 text-xs font-bold text-white"
+                    style={outlined ? { color: eventColor(event) } : undefined}
+                  >
                     {special && <span aria-hidden>★ </span>}
                     {event.summary}
                   </p>
-                  <p className="mt-0.5 truncate text-[10px] text-white/85">
+                  <p
+                    className="mt-0.5 truncate text-[10px] text-white/85"
+                    style={outlined ? { color: eventColor(event) } : undefined}
+                  >
                     {formatTime(event.start.dateTime!)}
                     {' – '}
                     {formatTime(event.end.dateTime!)}

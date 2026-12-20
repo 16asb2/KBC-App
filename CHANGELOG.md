@@ -4,6 +4,18 @@ All notable changes to KBC Scheduler are documented here.
 
 ---
 
+## [Unreleased] — 2026-12-20
+
+### Added
+- **Join at your own hours.** Joining a session now asks when you're coming, prefilled with the session's hours. At the same hours you go on its roster as before. At other hours the session is left alone and you get your own entry beside it. A supervisor gets a supervised session of their own. A member gets a *climber entry* for the time a supervisor covers, shown as a pink outline, and a request for any time nobody does.
+- **Supervisors fulfil requests.** On a request, a supervisor's button is *Fulfil this request*, with the same choice of hours. At the request's hours it becomes their session, with the requester on it. At other hours the supervisor gets their session, the requester keeps the shared stretch as their own entry, and any part of the request outside the supervisor's hours stays a request. Joining a request as a supervisor used to leave it a request with a supervisor listed on it.
+- **Editable titles.** Every new session and request shows its title, prefilled with the usual "Artur (super)" or "Garry (requested)", and it can be changed. Supervisors and admins can rename anything on the schedule. Members can rename and edit any entry they made, climber entries included. A title written by hand survives people joining and leaving.
+
+### Changed
+- **The Schedule tab's create buttons are at the bottom**, under the day, within thumb reach on a phone.
+- **Every entry the app writes records its kind,** so renaming a session can't turn it into a special event. The Home banner, the month view's dots and request reconciliation all read the kind rather than the title. The banner names the supervisor from the roster.
+- **Splitting a request keeps its owner and title.** When a new session cut a request in two, the second half was rebuilt from the title alone. Whoever made the request could then no longer edit it.
+
 ## [Unreleased] — 2026-12-19
 
 ### Security
