@@ -9,6 +9,7 @@ All notable changes to KBC Scheduler are documented here.
 ### Fixed
 - **The app updates itself when it's reopened.** It only checked for a new version when started from scratch, and an app on an iPhone's home screen is resumed far more often than started, so it could stay on an old build for days. That's what sent members back through setup after the private-details change: the old build looked for the emergency contact and waivers where they used to be. It now checks every time it comes back to the foreground, and reloads onto the new build if there is one.
 - **No more frosted white strip at the top on iPhones.** The page background was left white, and iOS colours the area under the status bar from it. The background is now dark, the home-screen app runs full screen with a dark status bar, and every screen starts below the status bar. The status bar is solid black rather than translucent: with a translucent one the header ran underneath it, and iOS faded it out. A home-screen app picks this up only once it is removed and added again.
+- **The header is no longer blurred in the iPhone home-screen app.** iOS fades a band about 25 points tall just below the status bar in home-screen apps, and the header's logo and title sat in it. The installed app now leaves that band empty; Safari and Android are unchanged.
 
 ## [Unreleased] — 2026-12-20, schedule simplified
 
