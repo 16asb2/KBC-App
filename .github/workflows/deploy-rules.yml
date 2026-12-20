@@ -62,10 +62,10 @@ jobs:
         id: check-secret
         run: echo "has_secret=${{ secrets.FIREBASE_SERVICE_ACCOUNT_KBC_APP_3307B != '' }}" >> "$GITHUB_OUTPUT"
 
-      # The same service account the hosting workflows use. It may need the
-      # Firebase Rules Admin role granted to it — the account firebase init
-      # creates carries Hosting permissions only, and a rules deploy will fail
-      # with PERMISSION_DENIED until that is added.
+      # The same service account the hosting workflows use. It holds the
+      # Firebase Rules Admin role (granted 2026-12-20) on top of the Hosting
+      # role firebase init gave it; without it this step fails with
+      # PERMISSION_DENIED.
       - name: Deploy rules
         if: steps.check-secret.outputs.has_secret == 'true'
         working-directory: rules-tests

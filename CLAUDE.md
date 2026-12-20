@@ -77,9 +77,11 @@ if ever needed — everything is in the commits, nothing was force-purged.
   workflows use `action-hosting-deploy`, which ships Hosting and only Hosting —
   so rules changes merged green while production went on enforcing whatever was
   last pushed by hand. It runs on `main` alone, since a preview channel is its
-  own site but there is one Firestore for the whole project. The service account
-  may need the **Firebase Rules Admin** role; the one `firebase init` creates
-  carries Hosting permissions only.
+  own site but there is one Firestore for the whole project. The deploy service
+  account (`github-action-…`) holds **Firebase Rules Admin** for this, granted
+  2026-12-20; until then every run failed and rules went out by hand. Rules and
+  app now ship from the same merge, in no set order, so a rules change must
+  work with both the old app build and the new one.
 - The other two are one per hosting site, because those two share nothing
   but the Firebase project: `deploy-web.yml` builds and ships `web/` to the
   `web` target, `deploy-admin.yml` ships the static `admin-web/` to the

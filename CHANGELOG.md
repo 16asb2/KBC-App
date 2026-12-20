@@ -24,6 +24,8 @@ All notable changes to KBC Scheduler are documented here.
 - **admin-web** reads and writes both halves. Signed in as a supervisor it shows names, passes and punches, leaves contact columns blank, and refuses to save over them; adding, deleting and the two CSV imports need an admin, since they work by email.
 - The desk's member picker searches names, legal names included, and shows the legal name rather than the email.
 
+- **`firestore.rules` deploys itself on merge.** `deploy-rules.yml` had failed on every run since it was added: the deploy service account carried Hosting permissions only. It now also holds Firebase Rules Admin, and the first manual run passed the emulator tests and released the rules. Rules and app ship from the same merge in no set order, so a rules change has to work with both app builds.
+
 ### Fixed
 - Removing a sign-in book entry could fail when it should have reset the member's last visit: it cleared `lastSignInAt` by writing `undefined`, which the Firestore SDK rejects. Profile writes now turn `undefined` into a field delete.
 
