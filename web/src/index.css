@@ -16,6 +16,21 @@ body {
   border-top: env(safe-area-inset-top) solid #0a0a0a;
 }
 
+/* iOS fades and blurs the top of a home-screen app, below the status bar,
+   whatever the status bar style. Measured on an iPhone: a band about 25pt tall
+   starting where the app does, which is where the header's logo and title sat.
+   It cannot be turned off, so in the installed app only the top is padded with
+   that much plain dark space and the fade lands on nothing. Safari and Android
+   show no such band and get no padding. */
+@media (display-mode: standalone) {
+  .kbc-app-top {
+    padding-top: calc(env(safe-area-inset-top) + 28px);
+  }
+  .kbc-safe-top {
+    border-top-width: calc(env(safe-area-inset-top) + 28px);
+  }
+}
+
 @layer components {
   .kbc-input {
     @apply w-full rounded-[10px] border border-neutral-200 bg-white p-3 text-[15px] text-neutral-900 placeholder:text-neutral-400;
