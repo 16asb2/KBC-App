@@ -96,14 +96,52 @@ export function SchedulePage() {
         </button>
       </div>
 
-      <div className="flex gap-4 border-b border-neutral-200 bg-neutral-100 px-3.5 py-1.5">
+      <div className="flex flex-wrap gap-x-4 gap-y-1 border-b border-neutral-200 bg-neutral-100 px-3.5 py-1.5">
         <LegendItem color={KBC.pink} label="Climb Session" />
+        <LegendItem color={KBC.pink} label="Climbing" outline />
         <LegendItem color={KBC.purple} label="Requested" />
         <LegendItem color={KBC.cyan} label="Special Event" />
       </div>
 
+      <div className="min-h-0 flex-1">
+        {loading ? (
+          <div className="flex h-full items-center justify-center">
+            <p className="text-sm text-neutral-400">Loading…</p>
+          </div>
+        ) : error ? (
+          <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+            <p className="text-sm font-semibold" style={{ color: KBC.pink }}>
+              {error}
+            </p>
+            <button
+              type="button"
+              onClick={() => void reload()}
+              className="rounded-lg px-6 py-2.5 text-sm font-semibold text-white"
+              style={{ backgroundColor: KBC.pink }}
+            >
+              Retry
+            </button>
+          </div>
+        ) : (
+          <TimelineView
+            events={dayEvents}
+            selectedDate={selectedDate}
+            scrollToFirstEvent
+            onEventPress={calendarUser ? setViewing : undefined}
+            // Tap an empty slot to create at that time. Supervisors get a
+            // climbing session, everyone else a request — the same split the
+            // buttons below make, so the two paths never disagree.
+            onTimePress={
+              actor ? (start) => openForm({ kind: defaultCreateKind(actor) }, start) : undefined
+            }
+          />
+        )}
+      </div>
+
+      {/* The create buttons sit under the timeline, within thumb reach on a
+          phone, rather than between the legend and the day. */}
       {calendarUser && (
-        <div className="flex shrink-0 gap-2 border-b border-neutral-200 px-3.5 py-2">
+        <div className="flex shrink-0 gap-2 border-t border-neutral-200 bg-white px-3.5 py-2">
           {privileged ? (
             <>
               <button
@@ -135,41 +173,6 @@ export function SchedulePage() {
           )}
         </div>
       )}
-
-      <div className="min-h-0 flex-1">
-        {loading ? (
-          <div className="flex h-full items-center justify-center">
-            <p className="text-sm text-neutral-400">Loading…</p>
-          </div>
-        ) : error ? (
-          <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
-            <p className="text-sm font-semibold" style={{ color: KBC.pink }}>
-              {error}
-            </p>
-            <button
-              type="button"
-              onClick={() => void reload()}
-              className="rounded-lg px-6 py-2.5 text-sm font-semibold text-white"
-              style={{ backgroundColor: KBC.pink }}
-            >
-              Retry
-            </button>
-          </div>
-        ) : (
-          <TimelineView
-            events={dayEvents}
-            selectedDate={selectedDate}
-            scrollToFirstEvent
-            onEventPress={calendarUser ? setViewing : undefined}
-            // Tap an empty slot to create at that time. Supervisors get a
-            // climbing session, everyone else a request — the same split the
-            // buttons above make, so the two paths never disagree.
-            onTimePress={
-              actor ? (start) => openForm({ kind: defaultCreateKind(actor) }, start) : undefined
-            }
-          />
-        )}
-      </div>
 
       {pickerOpen && (
         <Modal onClose={() => setPickerOpen(false)}>
@@ -215,10 +218,21 @@ export function SchedulePage() {
   )
 }
 
-function LegendItem({ color, label }: { color: string; label: string }) {
+function LegendItem({
+  color,
+  label,
+  outline = false,
+}: {
+  color: string
+  label: string
+  outline?: boolean
+}) {
   return (
     <div className="flex items-center gap-1.5">
-      <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: color }} />
+      <span
+        className="size-2.5 shrink-0 rounded-full border-2"
+        style={{ borderColor: color, backgroundColor: outline ? 'transparent' : color }}
+      />
       <span className="text-[11px] font-medium text-neutral-500">{label}</span>
     </div>
   )

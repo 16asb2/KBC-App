@@ -79,8 +79,26 @@ export type EventKind =
   | 'session'
   /** A member's ask for a session no supervisor covers yet — joinable. */
   | 'request'
+  /**
+   * A member's own stretch inside supervised time: what joining a session at
+   * different hours, or a supervisor fulfilling part of a request, leaves for
+   * them. Not joinable — the supervisor's session beside it is what to join.
+   */
+  | 'climber'
   /** Anything else on the calendar — informational, not joinable. */
   | 'special'
+
+/**
+ * What the app writes to `extendedProperties.private.type` for each kind.
+ * `specialEvent` predates the others and stays spelled that way, because every
+ * special event already on the calendar carries it.
+ */
+export const EVENT_TYPE_FOR_KIND: Record<EventKind, string> = {
+  session: 'session',
+  request: 'request',
+  climber: 'climber',
+  special: 'specialEvent',
+}
 
 /**
  * What kind of thing this calendar entry is.
@@ -91,9 +109,14 @@ export type EventKind =
  * the KBC calendar that predate extended properties entirely.
  */
 export function eventKind(event: CalendarEvent): EventKind {
+  // The stored type has to win over the title for every kind, not just some:
+  // titles are editable, so "Bouldering with Artur" may be a session and
+  // "Garry" a climber entry, and neither title says so.
   const type = event.extendedProperties?.private?.type
   if (type === 'specialEvent') return 'special'
   if (type === 'request') return 'request'
+  if (type === 'session') return 'session'
+  if (type === 'climber') return 'climber'
   if (isRequestedEvent(event.summary)) return 'request'
   if (isSupervisorEvent(event.summary)) return 'session'
   return 'special'
@@ -101,12 +124,14 @@ export function eventKind(event: CalendarEvent): EventKind {
 
 /** True for the two kinds you can join, leave and be listed on. */
 export function isClimbSession(event: CalendarEvent): boolean {
-  return eventKind(event) !== 'special'
+  const kind = eventKind(event)
+  return kind === 'session' || kind === 'request'
 }
 
 export const EVENT_KIND_LABEL: Record<EventKind, string> = {
   session: 'Climb Session',
   request: 'Session Request',
+  climber: 'Climbing Time',
   special: 'Special Event',
 }
 
@@ -119,6 +144,7 @@ export function eventColor(event: CalendarEvent): string {
     case 'request':
       return KBC.purple
     case 'session':
+    case 'climber':
       return KBC.pink
     default:
       return KBC.cyan
@@ -328,15 +354,40 @@ export function getGymStatusFromEvents(events: CalendarEvent[], now: Date = new 
       const end = new Date(e.end.dateTime)
       return s <= now && end > latest ? end : latest
     }, new Date(current.end.dateTime!))
-    // The first name on the title, with whatever marked it as the supervisor's
-    // taken off. Splitting on "(" would do for "Artur (super)" and nothing else
-    // — a hand-typed "Artur super" has no bracket to split on, and reported the
-    // supervisor as "Artur super".
-    const supervisorName = stripRoleMarkers(current.summary?.split('+')[0] ?? '') || undefined
+    const supervisorName = supervisorNameOf(current)
     return { open: true, until: openEnd, supervisorName }
   }
   const upcoming = supers
     .filter((e) => e.start?.dateTime && new Date(e.start.dateTime) > now)
     .sort((a, b) => new Date(a.start.dateTime!).getTime() - new Date(b.start.dateTime!).getTime())
   return { open: false, next: upcoming.length > 0 ? new Date(upcoming[0].start.dateTime!) : null }
+}
+
+/**
+ * Who is supervising a session, for the Home banner.
+ *
+ * The tracked roster when there is one: titles can be edited by hand now, so
+ * "Bouldering night" names nobody. The roster is read here rather than through
+ * domain/calendarSession.ts, which imports this module.
+ *
+ * Otherwise the first name on the title, with whatever marked it as the
+ * supervisor's taken off. Splitting on "(" would do for "Artur (super)" and
+ * nothing else — a hand-typed "Artur super" has no bracket to split on, and
+ * reported the supervisor as "Artur super".
+ */
+function supervisorNameOf(event: CalendarEvent): string | undefined {
+  try {
+    const raw = event.extendedProperties?.private?.participants
+    const list: unknown = raw ? JSON.parse(raw) : []
+    if (Array.isArray(list)) {
+      const sup = list.find(
+        (p): p is { name: string } =>
+          !!p && (p.role === 'supervisor' || p.role === 'admin') && typeof p.name === 'string',
+      )
+      if (sup) return sup.name
+    }
+  } catch {
+    // Malformed roster: fall through to the title.
+  }
+  return stripRoleMarkers(event.summary?.split('+')[0] ?? '') || undefined
 }

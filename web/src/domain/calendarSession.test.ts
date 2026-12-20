@@ -3,7 +3,14 @@ import type { CalendarEvent, CalendarParticipant } from '@/services/calendar'
 import {
   buildTitle,
   classifyOverlap,
+  defaultTitleFor,
   hasSupervisor,
+  intersect,
+  planFulfil,
+  planJoin,
+  resolveTitle,
+  splitByCoverage,
+  titleAfterRosterChange,
   isParticipant,
   parseParticipants,
   participantsFor,
@@ -231,5 +238,124 @@ describe('classifyOverlap', () => {
 
   it('trims the start of a request that runs later', () => {
     expect(classifyOverlap(iv(14, 18), slot)).toBe('trim-start')
+  })
+})
+
+describe('titles', () => {
+  it('generates a request title with the marker once, after every name', () => {
+    expect(defaultTitleFor('request', [mem])).toBe('Garry (requested)')
+    expect(defaultTitleFor('request', [mem, { ...mem, uid: 'u9', name: 'Andy' }])).toBe(
+      'Garry + Andy (requested)',
+    )
+  })
+
+  it('generates session and climber titles from the roster', () => {
+    expect(defaultTitleFor('session', [sup, mem])).toBe('Artur (super) + Garry')
+    expect(defaultTitleFor('climber', [mem])).toBe('Garry')
+  })
+
+  it('treats a blank or generated title as not custom', () => {
+    expect(resolveTitle('', 'session', [sup])).toEqual({ summary: 'Artur (super)', custom: false })
+    expect(resolveTitle('  Artur (super) ', 'session', [sup])).toEqual({
+      summary: 'Artur (super)',
+      custom: false,
+    })
+    expect(resolveTitle(undefined, 'climber', [mem])).toEqual({ summary: 'Garry', custom: false })
+  })
+
+  it('keeps a typed title, trimmed, as custom', () => {
+    expect(resolveTitle(' Bouldering night ', 'session', [sup])).toEqual({
+      summary: 'Bouldering night',
+      custom: true,
+    })
+  })
+
+  it('keeps a custom title when the roster changes, and rebuilds a generated one', () => {
+    const custom = event({
+      summary: 'Bouldering night',
+      extendedProperties: { private: { customTitle: 'true' } },
+    })
+    expect(titleAfterRosterChange(custom, 'session', [sup, mem])).toBe('Bouldering night')
+    const generated = event({ extendedProperties: { private: { customTitle: 'false' } } })
+    expect(titleAfterRosterChange(generated, 'session', [sup, mem])).toBe('Artur (super) + Garry')
+  })
+})
+
+describe('intersect / splitByCoverage', () => {
+  it('finds the shared stretch, and nothing for intervals that only touch', () => {
+    expect(intersect(iv(12, 16), iv(14, 18))).toEqual(iv(14, 16))
+    expect(intersect(iv(12, 14), iv(14, 18))).toBeNull()
+  })
+
+  it('cuts a span into covered and uncovered pieces', () => {
+    expect(splitByCoverage(iv(12, 18), [iv(14, 16)])).toEqual({
+      covered: [iv(14, 16)],
+      uncovered: [iv(12, 14), iv(16, 18)],
+    })
+  })
+
+  it('merges coverage from back-to-back sessions into one covered piece', () => {
+    expect(splitByCoverage(iv(13, 17), [iv(12, 15), iv(15, 18)])).toEqual({
+      covered: [iv(13, 17)],
+      uncovered: [],
+    })
+  })
+})
+
+describe('planJoin', () => {
+  const session = iv(16, 20)
+
+  it('joins the roster at the same hours, whoever you are', () => {
+    expect(planJoin(session, iv(16, 20), false, [session])).toEqual({ kind: 'roster' })
+    expect(planJoin(session, iv(16, 20), true, [session])).toEqual({ kind: 'roster' })
+  })
+
+  it('opens a new supervised session for a supervisor at other hours', () => {
+    expect(planJoin(session, iv(17, 19), true, [session])).toEqual({ kind: 'newSession' })
+  })
+
+  it('gives a member a climber entry inside supervised hours', () => {
+    expect(planJoin(session, iv(17, 19), false, [session])).toEqual({
+      kind: 'memberEntries',
+      climber: [iv(17, 19)],
+      requests: [],
+    })
+  })
+
+  it('turns the part of a member\'s hours no supervisor covers into a request', () => {
+    expect(planJoin(session, iv(15, 19), false, [session])).toEqual({
+      kind: 'memberEntries',
+      climber: [iv(16, 19)],
+      requests: [iv(15, 16)],
+    })
+  })
+})
+
+describe('planFulfil', () => {
+  const request = iv(16, 20)
+
+  it('merges when the supervisor takes the exact hours', () => {
+    expect(planFulfil(request, iv(16, 20))).toEqual({ kind: 'merge' })
+  })
+
+  it('refuses hours that miss the request', () => {
+    expect(planFulfil(request, iv(10, 12))).toEqual({ kind: 'disjoint' })
+    expect(planFulfil(request, iv(20, 22))).toEqual({ kind: 'disjoint' })
+  })
+
+  it('keeps the shared stretch as the requester\'s entry and the rest as requests', () => {
+    expect(planFulfil(request, iv(17, 19))).toEqual({
+      kind: 'split',
+      climber: iv(17, 19),
+      remainders: [iv(16, 17), iv(19, 20)],
+    })
+  })
+
+  it('leaves no request when the supervisor covers all of it and more', () => {
+    expect(planFulfil(request, iv(15, 21))).toEqual({
+      kind: 'split',
+      climber: iv(16, 20),
+      remainders: [],
+    })
   })
 })

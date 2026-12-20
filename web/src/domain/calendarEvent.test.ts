@@ -101,6 +101,18 @@ describe('eventKind', () => {
     expect(eventKind(e)).toBe('special')
   })
 
+  it('trusts a stored session or climber type over a renamed title', () => {
+    const renamed = timedEvent('Bouldering night', at('18:00'), at('20:00'))
+    renamed.extendedProperties = { private: { type: 'session' } }
+    expect(eventKind(renamed)).toBe('session')
+
+    const climber = timedEvent('Garry', at('18:00'), at('20:00'))
+    climber.extendedProperties = { private: { type: 'climber' } }
+    expect(eventKind(climber)).toBe('climber')
+    // Not joinable: the supervisor's session beside it is what to join.
+    expect(isClimbSession(climber)).toBe(false)
+  })
+
   it('treats an untitled event as a special event', () => {
     expect(eventKind({ id: 'x', start: { date: '2026-06-15' }, end: { date: '2026-06-16' } })).toBe(
       'special',
@@ -145,6 +157,32 @@ describe('getGymStatusFromEvents', () => {
     expect(status.open).toBe(true)
     // The marker comes off the name — this used to read "Artur super".
     if (status.open) expect(status.supervisorName).toBe('Artur')
+  })
+
+  it('names the supervisor from the roster when the title has been renamed', () => {
+    const renamed = timedEvent(
+      'Bouldering night',
+      '2026-06-15T17:00:00.000Z',
+      '2026-06-15T20:00:00.000Z',
+    )
+    renamed.extendedProperties = {
+      private: {
+        type: 'session',
+        participants: JSON.stringify([
+          { uid: 'u2', name: 'Garry', role: 'member' },
+          { uid: 'u1', name: 'Artur', role: 'supervisor' },
+        ]),
+      },
+    }
+    const status = getGymStatusFromEvents([renamed], now)
+    expect(status.open).toBe(true)
+    if (status.open) expect(status.supervisorName).toBe('Artur')
+  })
+
+  it('does not count a climber entry as the gym being open', () => {
+    const climber = timedEvent('Garry', '2026-06-15T17:00:00.000Z', '2026-06-15T20:00:00.000Z')
+    climber.extendedProperties = { private: { type: 'climber' } }
+    expect(getGymStatusFromEvents([climber], now).open).toBe(false)
   })
 
   it('is closed with the next supervisor slot when none is current', () => {
