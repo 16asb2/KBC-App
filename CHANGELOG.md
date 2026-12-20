@@ -18,6 +18,9 @@ All notable changes to KBC Scheduler are documented here.
 - **`lastUpdatedBy` no longer publishes a member's own address.** It recorded the writer's email on the public document, so every member who had ever edited their own profile had theirs on show. Their own edits now record `self`.
 
 ### Changed
+- **Supervisors see less of a member on the Members tab.** Preferred name, legal name, access pass, punches, and the sign-in and pass history behind them — and nothing else. The list no longer shows a member's email under their name (it shows their legal name when that differs), the search matches names only, and the Super tag is gone from their view. Nothing on the tab is editable by a supervisor; admins see and edit the whole record, unchanged.
+
+  The search narrowing is part of the point: a search that still matched on email would let a supervisor find an address's owner by typing it. The private fields themselves are now out of a supervisor's reach in `firestore.rules` (see *Security* above); this is the screen matching them.
 - **admin-web** reads and writes both halves. Signed in as a supervisor it shows names, passes and punches, leaves contact columns blank, and refuses to save over them; adding, deleting and the two CSV imports need an admin, since they work by email.
 - The desk's member picker searches names, legal names included, and shows the legal name rather than the email.
 
