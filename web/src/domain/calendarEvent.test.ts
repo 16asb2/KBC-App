@@ -91,7 +91,7 @@ describe('isRequestedEvent', () => {
 describe('eventKind', () => {
   it('reads the title when there are no extended properties', () => {
     expect(eventKind(timedEvent('Artur (super)', at('18:00'), at('20:00')))).toBe('session')
-    expect(eventKind(timedEvent('Garry (requested)', at('18:00'), at('20:00')))).toBe('request')
+    expect(eventKind(timedEvent('Garry (requested)', at('18:00'), at('20:00')))).toBe('climber')
     expect(eventKind(timedEvent('Ladies Night', at('18:00'), at('20:00')))).toBe('special')
   })
 
@@ -109,8 +109,15 @@ describe('eventKind', () => {
     const climber = timedEvent('Garry', at('18:00'), at('20:00'))
     climber.extendedProperties = { private: { type: 'climber' } }
     expect(eventKind(climber)).toBe('climber')
-    // Not joinable: the supervisor's session beside it is what to join.
-    expect(isClimbSession(climber)).toBe(false)
+    // Joinable: joining adds an entry of your own beside it.
+    expect(isClimbSession(climber)).toBe(true)
+  })
+
+  it('reads a request from before they were dropped as climbing time', () => {
+    const stored = timedEvent('Garry (requested)', at('18:00'), at('20:00'))
+    stored.extendedProperties = { private: { type: 'request' } }
+    expect(eventKind(stored)).toBe('climber')
+    expect(eventKind(timedEvent('Garry (requested)', at('18:00'), at('20:00')))).toBe('climber')
   })
 
   it('treats an untitled event as a special event', () => {
@@ -119,7 +126,7 @@ describe('eventKind', () => {
     )
   })
 
-  it('marks sessions and requests as climb sessions, special events not', () => {
+  it('marks sessions and climbing time as joinable, special events not', () => {
     expect(isClimbSession(timedEvent('Artur (super)', at('18:00'), at('20:00')))).toBe(true)
     expect(isClimbSession(timedEvent('Garry (requested)', at('18:00'), at('20:00')))).toBe(true)
     expect(isClimbSession(timedEvent('Ladies Night', at('18:00'), at('20:00')))).toBe(false)

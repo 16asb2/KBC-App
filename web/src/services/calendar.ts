@@ -1,16 +1,12 @@
 import { auth } from '@/lib/firebase'
-import { eventKind, EVENT_TYPE_FOR_KIND, type EventKind } from '@/domain/calendarEvent'
+import { eventKind, EVENT_TYPE_FOR_KIND } from '@/domain/calendarEvent'
 import { canDeleteEvent, canEditEvent, type CalendarActor } from '@/domain/calendarPermissions'
 import {
-  classifyOverlap,
   defaultTitleFor,
   hasCustomTitle,
-  hasSupervisor,
   participantsFor,
-  planFulfil,
-  planJoin,
+  planMerge,
   resolveTitle,
-  subtractIntervals,
   titleAfterRosterChange,
   type Interval,
 } from '@/domain/calendarSession'
@@ -156,8 +152,8 @@ function requirePrivileged(user: CalendarUser, action: string): void {
 }
 
 /**
- * Only a climb session has a roster to be on. A special event is something the
- * gym is putting on, not a slot to sign up for, so there is nothing to join.
+ * A special event is something the gym is putting on, not a slot to sign up
+ * for, so there is nothing to join or leave.
  */
 function requireJoinable(event: CalendarEvent): void {
   if (eventKind(event) === 'special') {
@@ -167,7 +163,7 @@ function requireJoinable(event: CalendarEvent): void {
 
 /**
  * Supervisors and admins may change anything on the calendar; everyone else may
- * only touch an entry they made — a request or a climber entry.
+ * only touch climbing time they added.
  */
 function requireCanEdit(event: CalendarEvent, user: CalendarUser, verb: 'change' | 'delete'): void {
   const allowed =
@@ -225,11 +221,9 @@ function privateOf(event: CalendarEvent): Record<string, string> {
 
 /**
  * Replace an event's roster, and its title with it unless the title was
- * written by hand.
- *
- * Stamps the kind too. An event typed into Google Calendar has no `type`, and
- * is classified by its title; once the app has touched it, the title may stop
- * saying what it is, so the kind it had is written down first.
+ * written by hand. Only leaving uses it now: joining adds an entry of your own
+ * instead of a name on someone else's, but sessions from before that still
+ * carry rosters, and the people on them still need a way off.
  */
 async function patchParticipants(
   event: CalendarEvent,
@@ -255,20 +249,6 @@ async function patchParticipants(
   )
 }
 
-async function patchEventTimes(eventId: string, start: string, end: string, tz: string) {
-  await calendarJson(
-    `/events/${eventId}`,
-    {
-      method: 'PATCH',
-      body: JSON.stringify({
-        start: { dateTime: start, timeZone: tz },
-        end: { dateTime: end, timeZone: tz },
-      }),
-    },
-    'adjust that request',
-  )
-}
-
 async function deleteEventRaw(eventId: string): Promise<void> {
   const res = await calendarFetch(`/events/${eventId}`, { method: 'DELETE' })
   // 410 means it was already gone, which is the outcome we wanted anyway.
@@ -277,132 +257,111 @@ async function deleteEventRaw(eventId: string): Promise<void> {
   }
 }
 
-/**
- * A copy of a request at other hours — title, roster and owner included.
- *
- * Calendar has no split, so cutting a request in two is a trim plus one of
- * these. It used to rebuild the copy from the title alone, which lost who made
- * the request (so they could no longer edit it) and any title they had chosen.
- */
-async function cloneRequestAt(req: CalendarEvent, start: string, end: string, tz: string) {
-  await calendarJson(
-    '/events',
-    {
-      method: 'POST',
-      body: JSON.stringify({
-        summary: req.summary,
-        start: { dateTime: start, timeZone: tz },
-        end: { dateTime: end, timeZone: tz },
-        extendedProperties: { private: { ...privateOf(req), type: 'request' } },
-      }),
-    },
-    'create that request',
-  )
-}
-
 function timedInterval(e: CalendarEvent): Interval | null {
   if (!e.start.dateTime || !e.end.dateTime) return null
   return { start: new Date(e.start.dateTime), end: new Date(e.end.dateTime) }
-}
-
-/** The hours supervisors cover among these events. */
-function supervisedCoverage(events: CalendarEvent[]): Interval[] {
-  return events
-    .filter((e) => eventKind(e) === 'session' && hasSupervisor(participantsFor(e)))
-    .map(timedInterval)
-    .filter((iv): iv is Interval => iv !== null)
-}
-
-async function coverageAround(span: Interval): Promise<Interval[]> {
-  return supervisedCoverage(
-    await listEventsInRange(span.start.toISOString(), span.end.toISOString()),
-  )
-}
-
-/**
- * Trim or drop member requests that a new supervisor slot now covers.
- *
- * Best-effort: the slot itself already exists by the time this runs, so a
- * failure here leaves a redundant request on the calendar rather than losing
- * the session. `except` names a request the caller is handling itself — the
- * one being fulfilled.
- */
-async function reconcileRequestsWithSlot(
-  slotStart: Date,
-  slotEnd: Date,
-  tz: string,
-  except: string[] = [],
-): Promise<void> {
-  const buffer = 60 * 60 * 1000
-  const events = await listEventsInRange(
-    new Date(slotStart.getTime() - buffer).toISOString(),
-    new Date(slotEnd.getTime() + buffer).toISOString(),
-  )
-  const requests = events.filter(
-    (e) =>
-      eventKind(e) === 'request' && !except.includes(e.id) && e.start.dateTime && e.end.dateTime,
-  )
-
-  for (const req of requests) {
-    const reqStart = new Date(req.start.dateTime!)
-    const reqEnd = new Date(req.end.dateTime!)
-    const kind = classifyOverlap(
-      { start: reqStart, end: reqEnd },
-      { start: slotStart, end: slotEnd },
-    )
-    if (kind === 'none') continue
-
-    const reqTz = req.start.timeZone ?? tz
-
-    if (kind === 'contained') {
-      await deleteEventRaw(req.id)
-    } else if (kind === 'spans') {
-      // The slot splits the request in two: keep the first half in place and
-      // copy the second.
-      await patchEventTimes(req.id, req.start.dateTime!, slotStart.toISOString(), reqTz)
-      await cloneRequestAt(req, slotEnd.toISOString(), req.end.dateTime!, reqTz)
-    } else if (kind === 'trim-end') {
-      await patchEventTimes(req.id, req.start.dateTime!, slotStart.toISOString(), reqTz)
-    } else {
-      await patchEventTimes(req.id, slotEnd.toISOString(), req.end.dateTime!, reqTz)
-    }
-  }
 }
 
 function participantOf(user: CalendarUser): CalendarParticipant {
   return { uid: user.uid, name: user.name, role: roleOf(user) }
 }
 
-/** The private properties of a new entry the app writes. */
-function newEntryProps(
-  kind: EventKind,
-  owner: { uid: string; role: string },
-  participants: CalendarParticipant[],
-  customTitle: boolean,
-): Record<string, string> {
-  return {
-    type: EVENT_TYPE_FOR_KIND[kind],
-    createdByRole: owner.role,
-    createdByUserId: owner.uid,
-    participants: JSON.stringify(participants),
-    customTitle: customTitle ? 'true' : 'false',
-  }
+/**
+ * What a create or an edit left on the calendar: the entry, and the ids of any
+ * of its owner's entries it absorbed. Callers drop those from the schedule
+ * cache, which would otherwise show them again for a few seconds.
+ */
+export type EntryWrite = { event: CalendarEvent; removed: string[] }
+
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/** An entry with one person on it at most — the only kind that merges. */
+function isSoloEntry(e: CalendarEvent): boolean {
+  return participantsFor(e).length <= 1
 }
 
 /**
- * Open a supervised climbing session.
+ * Fold the owner's touching entries of the same kind into `entry`.
  *
- * `summary` is the title as typed; blank or the generated one means "use the
- * roster". `except` is passed through to request reconciliation.
+ * Only entries the app wrote take part, since `createdByUserId` is how one
+ * person's entries are told apart; and only solo ones, so a session from before
+ * entries were per person, with several names on it, is never swallowed.
+ *
+ * Best-effort, like the request trimming it replaces: the entry itself is
+ * already saved, so a failure leaves two blocks side by side and loses nothing.
  */
-export async function createSupervisorSession(
+async function mergeWithNeighbours(entry: CalendarEvent): Promise<EntryWrite> {
+  const none = { event: entry, removed: [] }
+  const kind = eventKind(entry)
+  const owner = entry.extendedProperties?.private?.createdByUserId
+  const target = timedInterval(entry)
+  if (kind === 'special' || !owner || !target || !isSoloEntry(entry)) return none
+  try {
+    const around = await listEventsInRange(
+      new Date(target.start.getTime() - DAY_MS).toISOString(),
+      new Date(target.end.getTime() + DAY_MS).toISOString(),
+    )
+    const mine = around.filter(
+      (e) =>
+        e.id !== entry.id &&
+        eventKind(e) === kind &&
+        e.extendedProperties?.private?.createdByUserId === owner &&
+        isSoloEntry(e),
+    )
+    const plan = planMerge(
+      target,
+      mine.flatMap((e) => {
+        const interval = timedInterval(e)
+        return interval ? [{ id: e.id, interval }] : []
+      }),
+    )
+    if (plan.absorbed.length === 0) return none
+
+    const absorbed = mine.filter((e) => plan.absorbed.includes(e.id))
+    const description = entry.description || absorbed.find((e) => e.description)?.description
+    // The kept piece may be an old request, still titled "Brooke (requested)"
+    // and typed as one: the merged entry is climbing time, named as such,
+    // unless its title was written by hand.
+    const participants = participantsFor(entry)
+    const summary = hasCustomTitle(entry) ? entry.summary : defaultTitleFor(kind, participants)
+    const merged = await calendarJson<CalendarEvent>(
+      `/events/${entry.id}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({
+          ...timesPatch(plan.interval.start.toISOString(), plan.interval.end.toISOString(), false),
+          ...(description && !entry.description ? { description } : {}),
+          ...(summary ? { summary } : {}),
+          extendedProperties: {
+            private: {
+              ...privateOf(entry),
+              type: EVENT_TYPE_FOR_KIND[kind],
+              participants: JSON.stringify(participants),
+            },
+          },
+        }),
+      },
+      'merge your entries',
+    )
+    for (const e of absorbed) await deleteEventRaw(e.id)
+    return { event: merged, removed: plan.absorbed }
+  } catch (e) {
+    console.warn('[Calendar] Could not merge the entry with its neighbours:', e)
+    return none
+  }
+}
+
+/** A new one-person entry: a supervised session, or someone's climbing time. */
+async function createEntry(
+  kind: 'session' | 'climber',
   data: { start: string; end: string; description?: string; summary?: string },
   user: CalendarUser,
-  options: { except?: string[] } = {},
-): Promise<CalendarEvent> {
-  requirePrivileged(user, 'open a climbing session')
-  const participant = participantOf(user)
-  const title = resolveTitle(data.summary, 'session', [participant])
+): Promise<EntryWrite> {
+  if (!(new Date(data.end) > new Date(data.start))) {
+    throw new Error('The end time has to be after the start time.')
+  }
+  const me = participantOf(user)
+  const title = resolveTitle(data.summary, kind, [me])
   const created = await calendarJson<CalendarEvent>(
     '/events',
     {
@@ -413,282 +372,49 @@ export async function createSupervisorSession(
         start: { dateTime: data.start, timeZone: TIME_ZONE },
         end: { dateTime: data.end, timeZone: TIME_ZONE },
         extendedProperties: {
-          private: newEntryProps(
-            'session',
-            { uid: user.uid, role: participant.role },
-            [participant],
-            title.custom,
-          ),
+          private: {
+            type: EVENT_TYPE_FOR_KIND[kind],
+            createdByRole: me.role,
+            createdByUserId: user.uid,
+            participants: JSON.stringify([me]),
+            customTitle: title.custom ? 'true' : 'false',
+          },
         },
       }),
     },
-    'open that session',
+    kind === 'session' ? 'open that session' : 'add your climbing time',
   )
-
-  try {
-    await reconcileRequestsWithSlot(
-      new Date(data.start),
-      new Date(data.end),
-      TIME_ZONE,
-      options.except,
-    )
-  } catch (e) {
-    console.warn('[Calendar] Could not reconcile requests against the new slot:', e)
-  }
-  return created
+  return mergeWithNeighbours(created)
 }
 
-/** One request per interval, all with the same roster and title. */
-async function createRequests(
-  intervals: Interval[],
+/**
+ * Open a supervised climbing session.
+ *
+ * `summary` is the title as typed; blank or the generated one means "name it
+ * after me". Joining someone else's session at any hours comes here too, for a
+ * supervisor: it adds their own session rather than their name to that one.
+ */
+export async function createSupervisorSession(
+  data: { start: string; end: string; description?: string; summary?: string },
   user: CalendarUser,
-  summary: string | undefined,
-): Promise<CalendarEvent[]> {
-  const participant = participantOf(user)
-  const title = resolveTitle(summary, 'request', [participant])
-  const created: CalendarEvent[] = []
-  for (const gap of intervals) {
-    created.push(
-      await calendarJson<CalendarEvent>(
-        '/events',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            summary: title.summary,
-            start: { dateTime: gap.start.toISOString(), timeZone: TIME_ZONE },
-            end: { dateTime: gap.end.toISOString(), timeZone: TIME_ZONE },
-            extendedProperties: {
-              private: newEntryProps(
-                'request',
-                { uid: user.uid, role: participant.role },
-                [participant],
-                title.custom,
-              ),
-            },
-          }),
-        },
-        'send that request',
-      ),
-    )
-  }
-  return created
+): Promise<EntryWrite> {
+  requirePrivileged(user, 'open a climbing session')
+  return createEntry('session', data, user)
 }
 
 /**
- * A climber entry per interval: someone's own stretch inside supervised time.
- *
- * `owner` is who may edit it afterwards — the member it belongs to, even when
- * a supervisor's fulfilment is what created it.
+ * Put yourself on the calendar to climb — what everyone who is not a
+ * supervisor adds, and what joining a session adds for them. It does not open
+ * the gym: only a supervised session does.
  */
-async function createClimberEntries(
-  intervals: Interval[],
-  participants: CalendarParticipant[],
-  owner: { uid: string; role: string },
-  title: { summary: string; custom: boolean },
-): Promise<void> {
-  for (const iv of intervals) {
-    await calendarJson(
-      '/events',
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          summary: title.summary,
-          start: { dateTime: iv.start.toISOString(), timeZone: TIME_ZONE },
-          end: { dateTime: iv.end.toISOString(), timeZone: TIME_ZONE },
-          extendedProperties: {
-            private: newEntryProps('climber', owner, participants, title.custom),
-          },
-        }),
-      },
-      'add your climbing time',
-    )
-  }
-}
-
-/**
- * Ask for a session at a time no supervisor has covered.
- *
- * Any part already covered is dropped, so asking for 4–8pm when a supervisor
- * has 5–6pm creates two requests either side rather than one overlapping block.
- * Throws if the whole span is already covered — there is nothing to ask for.
- */
-export async function createSessionRequest(
+export async function createClimbingTime(
   data: { start: string; end: string; summary?: string },
   user: CalendarUser,
-): Promise<CalendarEvent[]> {
-  const start = new Date(data.start)
-  const end = new Date(data.end)
-  const gaps = subtractIntervals(start, end, await coverageAround({ start, end }))
-  if (gaps.length === 0) {
-    throw new Error('A supervisor already covers that whole time — join their session instead.')
-  }
-  return createRequests(gaps, user, data.summary)
+): Promise<EntryWrite> {
+  return createEntry('climber', data, user)
 }
 
-/**
- * Add yourself to an existing session. Idempotent, and open to every member —
- * joining is the one calendar write that needs no supervisor status.
- */
-export async function joinSession(eventId: string, user: CalendarUser): Promise<void> {
-  const existing = await getEvent(eventId)
-  requireJoinable(existing)
-  const participants = participantsFor(existing)
-
-  // Match on name as well as uid: legacy events carry synthetic uids, so the
-  // name is the only way to recognise someone already listed on one.
-  const name = user.name.toLowerCase()
-  if (participants.some((p) => p.uid === user.uid || p.name.toLowerCase() === name)) return
-
-  await patchParticipants(existing, [...participants, participantOf(user)])
-}
-
-/**
- * Join a session or request for the hours you choose.
- *
- * At the entry's own hours this is joinSession. At others it leaves the entry
- * alone and adds your own beside it: a supervised session if you are a
- * supervisor, otherwise climber entries for the stretches a supervisor covers
- * and requests for the rest. See domain/calendarSession.ts#planJoin.
- */
-export async function joinSessionAt(
-  eventId: string,
-  data: { start: string; end: string; summary?: string },
-  user: CalendarUser,
-): Promise<void> {
-  const existing = await getEvent(eventId)
-  requireJoinable(existing)
-  const entry = timedInterval(existing)
-  const chosen = { start: new Date(data.start), end: new Date(data.end) }
-  if (!(chosen.end > chosen.start)) throw new Error('The end time has to be after the start time.')
-  if (!entry) return joinSession(eventId, user)
-
-  const plan = planJoin(entry, chosen, isPrivilegedUser(user), await coverageAround(chosen))
-  if (plan.kind === 'roster') return joinSession(eventId, user)
-  if (plan.kind === 'newSession') {
-    await createSupervisorSession({ start: data.start, end: data.end, summary: data.summary }, user)
-    return
-  }
-
-  const me = participantOf(user)
-  if (plan.climber.length > 0) {
-    await createClimberEntries(
-      plan.climber,
-      [me],
-      { uid: user.uid, role: me.role },
-      resolveTitle(data.summary, 'climber', [me]),
-    )
-  }
-  if (plan.requests.length > 0) await createRequests(plan.requests, user, data.summary)
-}
-
-/**
- * A supervisor takes on a member's request, at its hours or their own.
- *
- * Same hours: the request becomes the supervisor's session, with the requester
- * on it. Other hours: the supervisor gets a session at theirs; the requester
- * keeps the stretch it shares with the request as a climber entry; anything of
- * the request outside the supervisor's hours stays a request. See
- * domain/calendarSession.ts#planFulfil.
- */
-export async function fulfilRequest(
-  eventId: string,
-  data: { start: string; end: string; summary?: string; description?: string },
-  user: CalendarUser,
-): Promise<void> {
-  requirePrivileged(user, 'fulfil a session request')
-  const req = await getEvent(eventId)
-  if (eventKind(req) !== 'request') throw new Error('That entry is not a session request.')
-  const reqInterval = timedInterval(req)
-  if (!reqInterval) throw new Error('That request has no start and end time to fulfil.')
-  const slot = { start: new Date(data.start), end: new Date(data.end) }
-  if (!(slot.end > slot.start)) throw new Error('The end time has to be after the start time.')
-
-  const me = participantOf(user)
-  const requesters = participantsFor(req).filter(
-    (p) => p.uid !== user.uid && p.name.toLowerCase() !== user.name.toLowerCase(),
-  )
-  const plan = planFulfil(reqInterval, slot)
-
-  if (plan.kind === 'disjoint') {
-    throw new Error(
-      "Those hours don't overlap the request. Pick hours that share some of it, or open a separate session.",
-    )
-  }
-
-  if (plan.kind === 'merge') {
-    const roster = [me, ...requesters]
-    // A title typed now wins; otherwise a request someone had named keeps its
-    // name, and a generated one is regenerated as a session's.
-    const title =
-      data.summary !== undefined
-        ? resolveTitle(data.summary, 'session', roster)
-        : hasCustomTitle(req) && req.summary
-          ? { summary: req.summary, custom: true }
-          : { summary: defaultTitleFor('session', roster), custom: false }
-    const props = privateOf(req)
-    await calendarJson(
-      `/events/${req.id}`,
-      {
-        method: 'PATCH',
-        body: JSON.stringify({
-          summary: title.summary,
-          ...(data.description ? { description: data.description } : {}),
-          extendedProperties: {
-            private: {
-              ...props,
-              type: 'session',
-              createdByRole: me.role,
-              createdByUserId: user.uid,
-              ...(props.createdByUserId ? { requestedByUserId: props.createdByUserId } : {}),
-              participants: JSON.stringify(roster),
-              customTitle: title.custom ? 'true' : 'false',
-            },
-          },
-        }),
-      },
-      'fulfil that request',
-    )
-    try {
-      await reconcileRequestsWithSlot(slot.start, slot.end, TIME_ZONE, [req.id])
-    } catch (e) {
-      console.warn('[Calendar] Could not reconcile requests against the fulfilled slot:', e)
-    }
-    return
-  }
-
-  await createSupervisorSession(
-    { start: data.start, end: data.end, summary: data.summary, description: data.description },
-    user,
-    { except: [req.id] },
-  )
-
-  const props = privateOf(req)
-  const owner = {
-    uid: props.createdByUserId ?? requesters[0]?.uid ?? '',
-    role: props.createdByRole ?? 'member',
-  }
-  const climberTitle =
-    hasCustomTitle(req) && req.summary
-      ? { summary: req.summary, custom: true }
-      : { summary: defaultTitleFor('climber', requesters), custom: false }
-  // A request with nobody but this supervisor on it has no one to keep time for.
-  if (requesters.length > 0) {
-    await createClimberEntries([plan.climber], requesters, owner, climberTitle)
-  }
-
-  const tz = req.start.timeZone ?? TIME_ZONE
-  const [first, ...rest] = plan.remainders
-  if (!first) {
-    await deleteEventRaw(req.id)
-    return
-  }
-  await patchEventTimes(req.id, first.start.toISOString(), first.end.toISOString(), tz)
-  for (const piece of rest) {
-    await cloneRequestAt(req, piece.start.toISOString(), piece.end.toISOString(), tz)
-  }
-}
-
-/** Remove yourself from a session. */
+/** Take yourself off a session's roster — only sessions from before entries were per person have one. */
 export async function leaveSession(eventId: string, user: CalendarUser): Promise<void> {
   const existing = await getEvent(eventId)
   requireJoinable(existing)
@@ -739,7 +465,7 @@ export async function updateEvent(
   event: CalendarEvent,
   data: { start: string; end: string; description?: string; summary?: string; allDay?: boolean },
   user: CalendarUser,
-): Promise<void> {
+): Promise<EntryWrite> {
   requireCanEdit(event, user, 'change')
   const kind = eventKind(event)
   const props: Record<string, string> = { ...privateOf(event), type: EVENT_TYPE_FOR_KIND[kind] }
@@ -755,7 +481,7 @@ export async function updateEvent(
       props.customTitle = title.custom ? 'true' : 'false'
     }
   }
-  await calendarJson(
+  const updated = await calendarJson<CalendarEvent>(
     `/events/${event.id}`,
     {
       method: 'PATCH',
@@ -768,6 +494,8 @@ export async function updateEvent(
     },
     'change that event',
   )
+  // Moved next to another of the same person's entries, it becomes one with it.
+  return mergeWithNeighbours(updated)
 }
 
 /**

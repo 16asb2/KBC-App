@@ -81,11 +81,9 @@ export function CalendarPicker({
           const isToday = isSameDay(day, today)
           const isSelected = !isToday && isSameDay(day, selectedDate)
           // By kind, not by title: titles can be edited, so a session may be
-          // called anything. A climber entry dots as a session — it is pink and
-          // always sits inside one.
+          // called anything. Someone's climbing time dots pink like a session.
           const kinds = allEvents.filter((e) => isEventOnDay(e, day)).map(eventKind)
           const withSuper = kinds.some((k) => k === 'session' || k === 'climber')
-          const withRequested = kinds.includes('request')
           const withRegular = kinds.includes('special')
           return (
             <button
@@ -106,7 +104,6 @@ export function CalendarPicker({
               </span>
               <span className="mt-0.5 flex h-1.5 gap-0.5">
                 {withSuper && <span className="size-1.5 rounded-full" style={{ backgroundColor: KBC.pink }} />}
-                {withRequested && <span className="size-1.5 rounded-full" style={{ backgroundColor: KBC.purple }} />}
                 {withRegular && <span className="size-1.5 rounded-full" style={{ backgroundColor: KBC.cyan }} />}
               </span>
             </button>
@@ -115,9 +112,8 @@ export function CalendarPicker({
       </div>
 
       <div className="mt-2 flex justify-center gap-5 border-t border-neutral-100 py-4">
-        <LegendItem color={KBC.pink} label="Supervisor" />
+        <LegendItem color={KBC.pink} label="Climbing" />
         <LegendItem color={KBC.cyan} label="Events" />
-        <LegendItem color={KBC.purple} label="Requested" />
       </div>
     </div>
   )

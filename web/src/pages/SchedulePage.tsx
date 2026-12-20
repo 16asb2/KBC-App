@@ -19,8 +19,8 @@ function formatHeaderLabel(date: Date): string | null {
 }
 
 // Ported from mobile@1cdfada/app/(tabs)/index.tsx, day view only, now including its
-// write paths: supervisors open sessions and add special events, members
-// request a time, tapping an event opens it to join, leave, edit or delete, and
+// write paths: supervisors open sessions and add special events, members add
+// their climbing time, tapping an event opens it to join, edit or delete, and
 // tapping an empty stretch of the timeline starts creating something there.
 // mobile had these as separate add-session/edit-session/add-event routes.
 export function SchedulePage() {
@@ -99,7 +99,6 @@ export function SchedulePage() {
       <div className="flex flex-wrap gap-x-4 gap-y-1 border-b border-neutral-200 bg-neutral-100 px-3.5 py-1.5">
         <LegendItem color={KBC.pink} label="Climb Session" />
         <LegendItem color={KBC.pink} label="Climbing" outline />
-        <LegendItem color={KBC.purple} label="Requested" />
         <LegendItem color={KBC.cyan} label="Special Event" />
       </div>
 
@@ -129,8 +128,8 @@ export function SchedulePage() {
             scrollToFirstEvent
             onEventPress={calendarUser ? setViewing : undefined}
             // Tap an empty slot to create at that time. Supervisors get a
-            // climbing session, everyone else a request — the same split the
-            // buttons below make, so the two paths never disagree.
+            // climbing session, everyone else their own climbing time — the
+            // same split the buttons below make, so the two never disagree.
             onTimePress={
               actor ? (start) => openForm({ kind: defaultCreateKind(actor) }, start) : undefined
             }
@@ -164,11 +163,11 @@ export function SchedulePage() {
           ) : (
             <button
               type="button"
-              onClick={() => openForm({ kind: 'request' })}
+              onClick={() => openForm({ kind: 'climber' })}
               className="flex-1 rounded-lg p-2 text-center text-[13px] font-bold text-white"
-              style={{ backgroundColor: KBC.purple }}
+              style={{ backgroundColor: KBC.pink }}
             >
-              Request a Climb Session
+              + Add My Climbing Time
             </button>
           )}
         </div>
@@ -194,6 +193,10 @@ export function SchedulePage() {
           actor={actor}
           onEdit={() => {
             openForm({ kind: 'edit', event: viewing })
+            setViewing(null)
+          }}
+          onJoin={() => {
+            openForm({ kind: defaultCreateKind(actor), joining: viewing })
             setViewing(null)
           }}
           onChanged={() => void reload()}

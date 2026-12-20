@@ -6,26 +6,14 @@ import {
   canDeleteEvent,
   canEditEvent,
   canJoinEvent,
-  primaryJoinAction,
+  isOwnEvent,
   type CalendarActor,
 } from '@/domain/calendarPermissions'
-import {
-  defaultTitleFor,
-  hasCustomTitle,
-  hasSupervisor,
-  participantsFor,
-  planFulfil,
-  sameInterval,
-  type Interval,
-} from '@/domain/calendarSession'
+import { participantsFor } from '@/domain/calendarSession'
 import {
   deleteEvent,
-  fulfilRequest,
-  joinSession,
-  joinSessionAt,
   leaveSession,
   type CalendarEvent,
-  type CalendarParticipant,
   type CalendarUser,
 } from '@/services/calendar'
 import { formatLongDate, formatTime } from '@/utils/datetime'
@@ -48,25 +36,12 @@ function formatDay(e: CalendarEvent): string {
   return formatLongDate(e.start.dateTime ? new Date(iso) : new Date(`${iso}T00:00`))
 }
 
-/** "HH:mm" in local time, for an `<input type="time">`. */
-function toTimeInput(iso: string): string {
-  const d = new Date(iso)
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-}
-
-/** The local day of `dayIso` at the clock time "HH:mm". */
-function atTime(dayIso: string, hhmm: string): Date {
-  const d = new Date(dayIso)
-  const [h, m] = hhmm.split(':').map(Number)
-  d.setHours(h, m, 0, 0)
-  return d
-}
-
 export function EventDetailModal({
   event,
   user,
   actor,
   onEdit,
+  onJoin,
   onChanged,
   onDeleted,
   onClose,
@@ -75,6 +50,8 @@ export function EventDetailModal({
   user: CalendarUser
   actor: CalendarActor
   onEdit: () => void
+  /** Open the create form for the viewer's own entry, prefilled from this one. */
+  onJoin: () => void
   onChanged: () => void
   /** Called with the id once it is gone from Google, so the cache can drop it. */
   onDeleted: (eventId: string) => void
@@ -88,22 +65,17 @@ export function EventDetailModal({
   const onIt = participants.some(
     (p) => p.uid === user.uid || p.name.toLowerCase() === user.name.toLowerCase(),
   )
-  const supervised = hasSupervisor(participants)
+  // Only sessions from before entries were per person have several names on
+  // them; a list of one would just repeat the title.
+  const sharedRoster = kind !== 'special' && participants.length > 1
 
-  const joinable = canJoinEvent(event)
-  const joinAction = primaryJoinAction(event, actor)
+  const joinable = canJoinEvent(event) && !onIt && !isOwnEvent(event, actor)
   const editable = canEditEvent(event, actor)
   const deletable = canDeleteEvent(event, actor)
   const deleteLabel =
     kind === 'special' ? 'Delete Event' : kind === 'climber' ? 'Delete Entry' : 'Delete Session'
-
-  // The join / fulfil step: pick your hours before anything is written.
-  const [step, setStep] = useState<'join' | 'fulfil' | null>(null)
-  const timed = !!(event.start.dateTime && event.end.dateTime)
-  const [startTime, setStartTime] = useState(timed ? toTimeInput(event.start.dateTime!) : '')
-  const [endTime, setEndTime] = useState(timed ? toTimeInput(event.end.dateTime!) : '')
-  /** Only sent when edited: otherwise each new entry takes its own default title. */
-  const [title, setTitle] = useState<string | null>(null)
+  const editLabel =
+    kind === 'special' ? 'Edit event' : kind === 'climber' ? 'Edit entry' : 'Edit session'
 
   async function run(fn: () => Promise<void>) {
     setBusy(true)
@@ -116,94 +88,6 @@ export function EventDetailModal({
       setErr(e instanceof Error ? e.message : 'Something went wrong.')
       setBusy(false)
     }
-  }
-
-  const entryInterval: Interval | null = timed
-    ? { start: new Date(event.start.dateTime!), end: new Date(event.end.dateTime!) }
-    : null
-  const chosen: Interval | null = timed
-    ? {
-        start: atTime(event.start.dateTime!, startTime),
-        end: atTime(event.start.dateTime!, endTime),
-      }
-    : null
-  const chosenValid = !!chosen && chosen.end > chosen.start
-  const differs = !!entryInterval && !!chosen && !sameInterval(entryInterval, chosen)
-
-  const me: CalendarParticipant = {
-    uid: user.uid,
-    name: user.name,
-    role: user.isAdmin ? 'admin' : user.isSupervisor ? 'supervisor' : 'member',
-  }
-  const requesters = participants.filter(
-    (p) => p.uid !== user.uid && p.name.toLowerCase() !== user.name.toLowerCase(),
-  )
-
-  /** What confirming will do, in a sentence, and the title it will use. */
-  function describeStep(): { text: string; defaultTitle: string | null } {
-    if (step === 'fulfil') {
-      const plan = entryInterval && chosen ? planFulfil(entryInterval, chosen) : null
-      const who = requesters.map((p) => p.name).join(' + ') || 'The requester'
-      if (!plan || plan.kind === 'merge') {
-        return {
-          text: 'This request becomes your supervised session, with everyone on it kept.',
-          defaultTitle:
-            hasCustomTitle(event) && event.summary
-              ? event.summary
-              : defaultTitleFor('session', [me, ...requesters]),
-        }
-      }
-      if (plan.kind === 'disjoint') {
-        return {
-          text: "These hours don't overlap the request — pick hours that share some of it.",
-          defaultTitle: null,
-        }
-      }
-      return {
-        text:
-          `Your session is created for these hours, and ${who} keeps the time it shares ` +
-          `with theirs as their own entry.` +
-          (plan.remainders.length > 0 ? ' The rest of their request stays open.' : ''),
-        defaultTitle: defaultTitleFor('session', [me]),
-      }
-    }
-    if (!differs) {
-      return {
-        text:
-          kind === 'request'
-            ? "You'll be added to this request."
-            : "You'll be added to this session.",
-        defaultTitle: null,
-      }
-    }
-    if (actor.privileged) {
-      return {
-        text: 'Different hours: this opens your own supervised session beside this one.',
-        defaultTitle: defaultTitleFor('session', [me]),
-      }
-    }
-    return {
-      text:
-        'Different hours: you get your own entry for them. Any part no supervisor covers ' +
-        'becomes a request.',
-      defaultTitle: defaultTitleFor('climber', [me]),
-    }
-  }
-  const described = step ? describeStep() : null
-
-  function confirmStep() {
-    if (!chosen || !chosenValid) {
-      setErr('The end time has to be after the start time.')
-      return
-    }
-    const data = {
-      start: chosen.start.toISOString(),
-      end: chosen.end.toISOString(),
-      ...(title !== null ? { summary: title } : {}),
-    }
-    void run(() =>
-      step === 'fulfil' ? fulfilRequest(event.id, data, user) : joinSessionAt(event.id, data, user),
-    )
   }
 
   function remove() {
@@ -237,7 +121,7 @@ export function EventDetailModal({
         </p>
       )}
 
-      {kind !== 'special' && participants.length > 0 && (
+      {sharedRoster && (
         <>
           <h3 className="mt-4 mb-1 text-[11px] font-bold tracking-wide text-neutral-500 uppercase">
             Who is coming
@@ -258,89 +142,13 @@ export function EventDetailModal({
               </li>
             ))}
           </ul>
-          {!supervised && (
-            <p className="mt-2 text-xs font-semibold" style={{ color: KBC.orange }}>
-              No supervisor on this session yet — it is a request until one joins.
-            </p>
-          )}
         </>
       )}
 
       {err && <p className="mt-4 text-sm font-semibold text-red-600">{err}</p>}
 
-      {kind === 'climber' && (
-        <p className="mt-3 rounded-lg bg-neutral-100 p-3 text-xs text-neutral-500">
-          Someone's own climbing time inside a supervised session. To come along, join the
-          supervisor's session instead.
-        </p>
-      )}
-
-      {step && described && (
-        <div className="mt-4 rounded-xl border border-neutral-200 p-3">
-          <h3 className="text-[11px] font-bold tracking-wide text-neutral-500 uppercase">
-            {step === 'fulfil' ? 'Your hours' : 'When are you coming?'}
-          </h3>
-          <div className="mt-2 flex gap-2">
-            <label className="flex-1 text-xs font-semibold text-neutral-500">
-              From
-              <input
-                className="kbc-input mt-1"
-                type="time"
-                value={startTime}
-                onChange={(e) => setStartTime(e.target.value)}
-              />
-            </label>
-            <label className="flex-1 text-xs font-semibold text-neutral-500">
-              To
-              <input
-                className="kbc-input mt-1"
-                type="time"
-                value={endTime}
-                onChange={(e) => setEndTime(e.target.value)}
-              />
-            </label>
-          </div>
-          <p className="mt-2 text-xs text-neutral-500">{described.text}</p>
-          {described.defaultTitle !== null && (
-            <label className="mt-3 block text-xs font-semibold text-neutral-500">
-              Title
-              <input
-                className="kbc-input mt-1"
-                value={title ?? described.defaultTitle}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder={described.defaultTitle}
-              />
-            </label>
-          )}
-          <div className="mt-3 flex gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setStep(null)
-                setErr(null)
-              }}
-              disabled={busy}
-              className="flex-1 rounded-xl border border-neutral-300 p-3 text-center text-sm font-bold text-neutral-600 disabled:opacity-60"
-            >
-              Back
-            </button>
-            <button
-              type="button"
-              onClick={confirmStep}
-              disabled={
-                busy || !chosenValid || (step === 'fulfil' && described.defaultTitle === null)
-              }
-              className="flex-1 rounded-xl p-3 text-center text-sm font-extrabold text-white disabled:opacity-60"
-              style={{ backgroundColor: KBC.cyan }}
-            >
-              {busy ? 'Working…' : 'Confirm'}
-            </button>
-          </div>
-        </div>
-      )}
-
       <div className="mt-5 space-y-2">
-        {joinable && onIt && !step && (
+        {sharedRoster && onIt && (
           <button
             type="button"
             onClick={() => void run(() => leaveSession(event.id, user))}
@@ -351,42 +159,30 @@ export function EventDetailModal({
             Leave this session
           </button>
         )}
-        {joinAction && !onIt && !step && (
+        {joinable && (
           <button
             type="button"
-            onClick={() => {
-              // A request or session without clock times (typed into Google as
-              // all-day) has no hours to adjust: join it as it is.
-              if (!timed) {
-                void run(() =>
-                  joinAction === 'fulfil'
-                    ? Promise.reject(new Error('That request has no start and end time to fulfil.'))
-                    : joinSession(event.id, user),
-                )
-                return
-              }
-              setStep(joinAction)
-            }}
+            onClick={onJoin}
             disabled={busy}
             className="w-full rounded-xl p-3 text-center text-sm font-extrabold text-white disabled:opacity-60"
             style={{ backgroundColor: KBC.cyan }}
           >
-            {joinAction === 'fulfil' ? 'Fulfil this request' : 'Join this session'}
+            Join this session
           </button>
         )}
 
-        {editable && !step && (
+        {editable && (
           <button
             type="button"
             onClick={onEdit}
             disabled={busy}
             className="w-full rounded-xl border border-neutral-300 p-3 text-center text-sm font-semibold text-neutral-600 disabled:opacity-60"
           >
-            Edit {kind === 'special' ? 'event' : 'session'}
+            {editLabel}
           </button>
         )}
 
-        {deletable && !step && (
+        {deletable && (
           <button
             type="button"
             onClick={remove}

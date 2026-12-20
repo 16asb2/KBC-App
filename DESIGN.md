@@ -36,7 +36,7 @@ See [CHANGELOG.md](./CHANGELOG.md) for full history.
 | Gym open/closed status | Real-time; triggered when a supervisor physically signs in (not calendar-derived) |
 | Schedule tab | Timeline view of upcoming sessions from Google Calendar |
 | Month calendar view | Visual calendar for browsing sessions |
-| Add/edit climb sessions | Supervisors add sessions (tagged as supervisor slot); regular members request sessions. Anyone joins at their own hours; supervisors fulfil requests. Titles are editable. See *Calendar entries (v0.11)* |
+| Add/edit climb sessions | Supervisors add supervised sessions; everyone else adds their own climbing time. Joining adds the joiner's own entry; a person's touching entries merge. Titles are editable. See *Calendar entries (v0.11)* |
 | Boulder problem database | Community list with grade voting, quality voting, badge tagging |
 | Boulder logging from Boulders tab | Logs ascents/attempts; updates community aggregates |
 | Personal climb logbook | Unified log for KBC + custom locations, with grade systems, effort, quality, badges |
@@ -470,41 +470,52 @@ punches, roles, member-since and last sign-in. Staff addresses appear in
 
 ## Calendar entries (v0.11)
 
-The KBC Google Calendar holds four kinds of entry. The app writes the kind to
-`extendedProperties.private.type`, and `domain/calendarEvent.ts#eventKind`
-trusts it over the title. Only entries typed straight into Google Calendar, or
-left from before the app wrote a type, are classified by title.
+**Every entry belongs to one person.** The KBC Google Calendar holds three kinds
+of entry. The app writes the kind to `extendedProperties.private.type`, and
+`domain/calendarEvent.ts#eventKind` trusts it over the title. Only entries typed
+straight into Google Calendar, or left from before the app wrote a type, are
+classified by title.
 
-| Kind | `type` | What it is | Joinable |
+| Kind | `type` | What it is | Who adds it |
 |---|---|---|---|
-| Climb session | `session` | A supervisor's slot. Pink. Counts towards the Home "open" banner. | Yes |
-| Session request | `request` | A member asking for time no supervisor covers. Purple. | Yes; a supervisor *fulfils* it instead |
-| Climber entry | `climber` | A member's own hours inside supervised time. Pink outline. | No: join the session beside it |
-| Special event | `specialEvent` | Anything else: a comp, a closure. Blue. | No |
+| Climb session | `session` | A supervisor's slot. Pink. Counts towards the Home "open" banner. | Supervisors and admins |
+| Climbing | `climber` | Someone's own climbing time, supervised or not. Pink outline. Does not open the gym. | Everyone else |
+| Special event | `specialEvent` | Anything else: a comp, a closure. Blue. | Supervisors and admins |
 
-**Titles are editable, so the title can't be what decides the kind.** A session's
-title used to *be* its roster ("Artur (super) + Garry") and was rebuilt on every
-join. Now any title can be typed, at creation or later. `customTitle: 'true'`
-marks one written by hand, and joining or leaving then keeps it; the roster
-still lives in `participants` and shows in the app. Editing an entry that had
+**Session requests were dropped** (2026-12-20), and supervisors fulfilling them
+with them. Fulfilling at other hours, and joining at other hours, cut one
+person's afternoon into a patchwork of requests, partial fulfilments and
+leftovers. A member now just says when they are climbing.
+Requests still on the calendar (`type: 'request'`, or a title ending
+"(requested)") read as climbing time, and their author can edit or delete them.
+
+**Joining adds an entry; it never changes the one joined.** *Join this session*
+opens the create form prefilled with the session's hours. A supervisor gets a
+session of their own, everyone else climbing time. Sessions from before this
+may still have several names in `participants`: the people on them can leave,
+but nobody is added to one.
+
+**A person's touching entries merge** (`calendarSession.ts#planMerge`, run by
+`services/calendar.ts#mergeWithNeighbours` after every create and edit). Entries
+of the same kind and owner (`createdByUserId`) that overlap or meet end to start
+become one, spanning them all: 12–1, 1–3 and 3–4 are one 12–4. A session never
+merges with climbing time. Entries with several people on them, and entries
+with no recorded owner, are left alone. It is best-effort: the entry is saved
+first, so a failed merge leaves two blocks side by side. Entries already split
+before this merge only once one of them is edited or a touching one is added.
+
+**Durations.** A new entry is set by how long it runs, two hours to start with
+and then whatever its author last chose (`domain/entryDuration.ts`, in
+localStorage per device and member: not on `users/{uid}`, which every member can
+read). Editing, or joining a session, starts on its end time instead.
+
+**Titles are editable, so the title can't be what decides the kind.**
+`customTitle: 'true'` marks a title written by hand; otherwise the app names the
+entry after its person ("Artur (super)", "Garry"). Editing an entry that had
 only its title to say what it was writes its `type` and `participants` first,
-so renaming "Artur super" leaves it a session with Artur on it.
-
-**Joining at your own hours** (`planJoin`):
-- **Same hours as the entry:** go on its roster, as before.
-- **A supervisor at other hours:** a new supervised session of their own, beside the one they opened.
-- **A member at other hours:** a climber entry for each stretch any supervisor covers, and a request for each stretch nobody does.
-
-**Fulfilling a request** (`planFulfil`), supervisors only:
-- **The request's exact hours:** the request becomes the supervisor's session, with the requesters on its roster.
-- **Other hours that overlap it:** two entries.
-  - The supervisor's session, at their hours.
-  - A climber entry for the requesters, covering the stretch the two share.
-  - Whatever of the request falls outside the supervisor's hours stays a request.
-- **Hours that miss the request entirely:** refused.
+so renaming "Artur super" leaves it a session.
 
 **Editing.** Supervisors and admins edit and delete anything. Everyone else edits
-and deletes the entries they made (`createdByUserId`): their requests and their
-climber entries. A climber entry made by a supervisor's fulfilment belongs to
-the requester. All of this is checked in the client only, like every calendar
-write — see *Calendar writes are guarded client-side only* above.
+and deletes the climbing time they added. All of this is checked in the client
+only, like every calendar write — see *Calendar writes are guarded client-side
+only* above.

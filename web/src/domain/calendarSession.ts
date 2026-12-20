@@ -3,8 +3,8 @@ import type { CalendarEvent, CalendarParticipant } from '@/services/calendar'
 
 // Pure logic behind calendar sessions, ported from the helpers embedded in
 // mobile@1cdfada/services/calendarService.ts. Pulled out so the parts that are easy to
-// get quietly wrong — who is on an event, and how a member's request is trimmed
-// when a supervisor covers part of it — can be tested without touching Google.
+// get quietly wrong — who is on an event, what it is titled, and which of
+// someone's entries merge — can be tested without touching Google.
 
 // ─── Participants ────────────────────────────────────────────────────────────
 //
@@ -81,11 +81,8 @@ export function isParticipant(event: CalendarEvent, uid: string): boolean {
 
 /** What the app would title an entry of this kind with this roster. */
 export function defaultTitleFor(kind: EventKind, participants: CalendarParticipant[]): string {
-  if (kind === 'request') {
-    const names = participants.map((p) => p.name).join(' + ')
-    return names ? `${names} (requested)` : '(requested)'
-  }
-  return buildTitle(participants)
+  // A special event has no roster to name it by; its author always names it.
+  return kind === 'special' ? '' : buildTitle(participants)
 }
 
 export function hasCustomTitle(event: CalendarEvent): boolean {
@@ -124,135 +121,46 @@ export function hasSupervisor(participants: CalendarParticipant[]): boolean {
   return participants.some((p) => p.role === 'supervisor' || p.role === 'admin')
 }
 
-// ─── Interval arithmetic ─────────────────────────────────────────────────────
+// ─── Merging someone's back-to-back entries ──────────────────────────────────
+//
+// Every session and climbing entry belongs to one person, so the same person
+// adding 4–6pm and then 6–8pm would leave two blocks where they meant one.
+// Whenever an entry is created or moved, any of its owner's entries of the same
+// kind that it overlaps or touches are folded into it.
 
 export type Interval = { start: Date; end: Date }
 
+/** True when the two overlap or one ends exactly as the other starts. */
+export function touches(a: Interval, b: Interval): boolean {
+  return a.start <= b.end && b.start <= a.end
+}
+
+export type MergeCandidate = { id: string; interval: Interval }
+
 /**
- * `start`–`end` with every interval in `toSubtract` removed.
+ * The span `target` should grow to, and which candidates it swallows.
  *
- * Used when a member asks for a session: any stretch already covered by a
- * supervisor is dropped, and a request is only created for what's left. An
- * empty result means the whole span is already covered.
+ * Repeats until nothing new touches, so a chain links up: 4–5, then 5–6, then
+ * 6–7 all join a 4–5 target even though only the first touches it at the start.
+ * `candidates` are assumed to be the owner's other entries of the same kind.
  */
-export function subtractIntervals(start: Date, end: Date, toSubtract: Interval[]): Interval[] {
-  const sorted = [...toSubtract].sort((a, b) => a.start.getTime() - b.start.getTime())
-  let remaining: Interval[] = [{ start, end }]
-  for (const sub of sorted) {
-    const next: Interval[] = []
-    for (const iv of remaining) {
-      if (sub.end <= iv.start || sub.start >= iv.end) {
-        next.push(iv) // disjoint — keep whole
-      } else {
-        if (iv.start < sub.start) next.push({ start: iv.start, end: sub.start })
-        if (iv.end > sub.end) next.push({ start: sub.end, end: iv.end })
-      }
+export function planMerge(
+  target: Interval,
+  candidates: MergeCandidate[],
+): { interval: Interval; absorbed: string[] } {
+  let start = target.start
+  let end = target.end
+  const absorbed = new Set<string>()
+  let grew = true
+  while (grew) {
+    grew = false
+    for (const c of candidates) {
+      if (absorbed.has(c.id) || !touches({ start, end }, c.interval)) continue
+      absorbed.add(c.id)
+      if (c.interval.start < start) start = c.interval.start
+      if (c.interval.end > end) end = c.interval.end
+      grew = true
     }
-    remaining = next
   }
-  return remaining
-}
-
-export type OverlapKind =
-  /** Request and slot don't touch — leave the request alone. */
-  | 'none'
-  /** Slot swallows the request — the request is redundant, delete it. */
-  | 'contained'
-  /** Request extends past both ends — split into two around the slot. */
-  | 'spans'
-  /** Request starts first — trim its end back to the slot's start. */
-  | 'trim-end'
-  /** Request ends later — trim its start forward to the slot's end. */
-  | 'trim-start'
-
-/**
- * How a member's outstanding request should be reconciled against a supervisor
- * slot that now covers part of the same time.
- *
- * Split out from the network code so every branch is testable: the original
- * decided this inline while issuing deletes and patches, which meant the only
- * way to check a case was to run it against a real calendar.
- */
-export function classifyOverlap(request: Interval, slot: Interval): OverlapKind {
-  if (request.end <= slot.start || request.start >= slot.end) return 'none'
-  if (request.start >= slot.start && request.end <= slot.end) return 'contained'
-  if (request.start < slot.start && request.end > slot.end) return 'spans'
-  if (request.start < slot.start) return 'trim-end'
-  return 'trim-start'
-}
-
-export function sameInterval(a: Interval, b: Interval): boolean {
-  return a.start.getTime() === b.start.getTime() && a.end.getTime() === b.end.getTime()
-}
-
-/** The stretch two intervals share, or null when they only touch or miss. */
-export function intersect(a: Interval, b: Interval): Interval | null {
-  const start = a.start > b.start ? a.start : b.start
-  const end = a.end < b.end ? a.end : b.end
-  return start < end ? { start, end } : null
-}
-
-/** `span` cut into the pieces `coverage` covers and the pieces it leaves bare. */
-export function splitByCoverage(
-  span: Interval,
-  coverage: Interval[],
-): { covered: Interval[]; uncovered: Interval[] } {
-  const uncovered = subtractIntervals(span.start, span.end, coverage)
-  const covered = subtractIntervals(span.start, span.end, uncovered)
-  return { covered, uncovered }
-}
-
-// ─── Joining and fulfilling at different times ───────────────────────────────
-
-export type JoinPlan =
-  /** Same hours as the entry: go on its roster, as joining always did. */
-  | { kind: 'roster' }
-  /** A supervisor at other hours: open a supervised session of their own. */
-  | { kind: 'newSession' }
-  /**
-   * A member at other hours: a climber entry for each stretch a supervisor
-   * covers, and a request for each stretch nobody does.
-   */
-  | { kind: 'memberEntries'; climber: Interval[]; requests: Interval[] }
-
-/**
- * What joining `entry` for `chosen` hours should create.
- *
- * `coverage` is every supervised session around those hours — not only the
- * one being joined, so time that runs on into the next supervisor's slot is
- * covered rather than requested.
- */
-export function planJoin(
-  entry: Interval,
-  chosen: Interval,
-  privileged: boolean,
-  coverage: Interval[],
-): JoinPlan {
-  if (sameInterval(entry, chosen)) return { kind: 'roster' }
-  if (privileged) return { kind: 'newSession' }
-  const { covered, uncovered } = splitByCoverage(chosen, coverage)
-  return { kind: 'memberEntries', climber: covered, requests: uncovered }
-}
-
-export type FulfilPlan =
-  /** The supervisor takes the request's exact hours: it becomes their session. */
-  | { kind: 'merge' }
-  /** The supervisor's hours miss the request entirely — nothing to fulfil. */
-  | { kind: 'disjoint' }
-  /**
-   * Two entries: the supervisor's session at their hours, and the requester's
-   * climber entry for the stretch it shares with the request. Whatever of the
-   * request the supervisor does not cover stays a request.
-   */
-  | { kind: 'split'; climber: Interval; remainders: Interval[] }
-
-export function planFulfil(request: Interval, slot: Interval): FulfilPlan {
-  if (sameInterval(request, slot)) return { kind: 'merge' }
-  const shared = intersect(request, slot)
-  if (!shared) return { kind: 'disjoint' }
-  return {
-    kind: 'split',
-    climber: shared,
-    remainders: subtractIntervals(request.start, request.end, [slot]),
-  }
+  return { interval: { start, end }, absorbed: [...absorbed] }
 }

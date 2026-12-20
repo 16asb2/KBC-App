@@ -1,17 +1,26 @@
 import { useState } from 'react'
 import { Modal } from '@/components/Modal'
 import { KBC } from '@/constants/theme'
-import { eventKind, isAllDayEvent, type EventKind } from '@/domain/calendarEvent'
+import { eventKind, isAllDayEvent, isRequestedEvent, type EventKind } from '@/domain/calendarEvent'
 import { canDeleteEvent, type CalendarActor } from '@/domain/calendarPermissions'
-import { defaultTitleFor, participantsFor } from '@/domain/calendarSession'
+import { defaultTitleFor, hasCustomTitle, participantsFor } from '@/domain/calendarSession'
 import {
-  createSessionRequest,
+  DURATION_STEP_MINUTES,
+  MAX_DURATION_MINUTES,
+  formatDuration,
+  normaliseDuration,
+  readLastDuration,
+  rememberDuration,
+} from '@/domain/entryDuration'
+import {
+  createClimbingTime,
   createSpecialEvent,
   createSupervisorSession,
   deleteEvent,
   updateEvent,
   type CalendarEvent,
   type CalendarUser,
+  type EntryWrite,
 } from '@/services/calendar'
 
 // Ported from mobile's add-session.tsx, edit-session.tsx and add-event.tsx,
@@ -19,10 +28,14 @@ import {
 // stack and the three share almost all of their form.
 
 export type SessionFormMode =
-  /** Supervisor opens a slot they will cover. */
-  | { kind: 'session' }
-  /** Member asks for a time nobody covers yet. */
-  | { kind: 'request' }
+  /**
+   * Supervisor opens a slot they will cover. `joining` is the entry whose
+   * "Join" opened the form: its hours come prefilled, and the result is still
+   * an entry of the joiner's own.
+   */
+  | { kind: 'session'; joining?: CalendarEvent }
+  /** Anyone else puts themselves on the calendar to climb. */
+  | { kind: 'climber'; joining?: CalendarEvent }
   /** A named event rather than a climbing session. */
   | { kind: 'special' }
   /** Change or delete something already on the calendar. */
@@ -71,35 +84,47 @@ export function SessionFormModal({
   /** Exact time tapped on the timeline — takes precedence over seedDate. */
   seedStart?: Date
   onDone: () => void
-  /** Called with the id once it is gone from Google, so the cache can drop it. */
+  /**
+   * Called with an id once it is gone from Google, so the cache can drop it —
+   * the entry deleted here, or one of the author's that a save merged away.
+   */
   onDeleted: (eventId: string) => void
   onClose: () => void
 }) {
   const editing = mode.kind === 'edit' ? mode.event : null
+  const joining = mode.kind === 'session' || mode.kind === 'climber' ? mode.joining : undefined
   // What is being edited decides the form, not how the modal was opened: a
   // special event needs its name and its all-day switch, a session does not.
   const kind: EventKind = mode.kind === 'edit' ? eventKind(mode.event) : mode.kind
   const isSpecial = kind === 'special'
-  const isRequest = kind === 'request'
   const isClimber = kind === 'climber'
   /** What a new entry is called unless its author renames it. */
   const generatedTitle = isSpecial
     ? ''
-    : defaultTitleFor(kind, editing ? participantsFor(editing) : [
-        {
-          uid: user.uid,
-          name: user.name,
-          role: user.isAdmin ? 'admin' : user.isSupervisor ? 'supervisor' : 'member',
-        },
-      ])
+    : defaultTitleFor(
+        kind,
+        editing
+          ? participantsFor(editing)
+          : [
+              {
+                uid: user.uid,
+                name: user.name,
+                role: user.isAdmin ? 'admin' : user.isSupervisor ? 'supervisor' : 'member',
+              },
+            ],
+      )
 
+  // Hours to prefill: the entry being edited, else the one being joined.
+  const source = editing ?? joining
+  const sourceTimed = !!(source?.start.dateTime && source.end.dateTime)
   const initialAllDay = editing ? isAllDayEvent(editing) : false
-  const initialStart = editing?.start.dateTime
-    ? new Date(editing.start.dateTime)
+  const initialStart = sourceTimed
+    ? new Date(source!.start.dateTime!)
     : defaultStart(seedStart ?? seedDate)
-  const initialEnd = editing?.end.dateTime
-    ? new Date(editing.end.dateTime)
-    : new Date(initialStart.getTime() + 2 * 60 * 60 * 1000)
+  const lastDuration = readLastDuration(user.uid)
+  const initialEnd = sourceTimed
+    ? new Date(source!.end.dateTime!)
+    : new Date(initialStart.getTime() + lastDuration * 60 * 1000)
 
   const [start, setStart] = useState(
     initialAllDay && editing?.start.date ? `${editing.start.date}T00:00` : toLocalInput(initialStart),
@@ -110,42 +135,71 @@ export function SessionFormModal({
     if (initialAllDay && editing?.end.date) return `${shiftDay(editing.end.date, -1)}T00:00`
     return toLocalInput(initialEnd)
   })
-  // Every kind's title is shown and editable. A new session or request starts
-  // with the one the app would generate, so leaving it alone changes nothing.
-  const [summary, setSummary] = useState(editing ? (editing.summary ?? '') : generatedTitle)
+  // A new entry is set by how long it runs; an existing one, or one copying a
+  // session's hours, by when it ends — those hours are the point of it.
+  const [byDuration, setByDuration] = useState(!sourceTimed)
+  const [duration, setDuration] = useState(
+    () =>
+      normaliseDuration((initialEnd.getTime() - initialStart.getTime()) / 60000) ?? lastDuration,
+  )
+  // Every kind's title is shown and editable. A new entry starts with the one
+  // the app would generate, so leaving it alone changes nothing.
+  // An old request still says "(requested)", which it no longer is: it opens
+  // with the plain name instead, unless someone had written that title by hand.
+  const staleRequestTitle =
+    !!editing && !hasCustomTitle(editing) && isRequestedEvent(editing.summary)
+  const [summary, setSummary] = useState(
+    editing && !staleRequestTitle ? (editing.summary ?? '') : generatedTitle,
+  )
   const [description, setDescription] = useState(editing?.description ?? '')
   const [allDay, setAllDay] = useState(initialAllDay)
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState<string | null>(null)
 
+  /** The end the form will save: typed, or the start plus the duration. */
+  const effectiveEnd =
+    byDuration && !allDay ? addMinutes(start, duration) : end
+
+  function switchTiming(toDuration: boolean) {
+    if (toDuration === byDuration) return
+    if (toDuration) {
+      const span = (new Date(end).getTime() - new Date(start).getTime()) / 60000
+      setDuration(normaliseDuration(span) ?? duration)
+    } else {
+      setEnd(addMinutes(start, duration))
+    }
+    setByDuration(toDuration)
+  }
+
   const title = editing
     ? isSpecial
       ? 'Edit special event'
-      : isRequest
-        ? 'Edit session request'
-        : isClimber
-          ? 'Edit your climbing time'
-          : 'Edit climbing session'
-    : mode.kind === 'session'
-      ? 'Open a climbing session'
-      : mode.kind === 'request'
-        ? 'Request a climbing session'
-        : 'Add a special event'
+      : isClimber
+        ? 'Edit climbing time'
+        : 'Edit climbing session'
+    : joining
+      ? `Join ${joining.summary ?? 'this session'}`
+      : mode.kind === 'session'
+        ? 'Open a climbing session'
+        : mode.kind === 'climber'
+          ? 'Add your climbing time'
+          : 'Add a special event'
 
   const deleteLabel = isSpecial ? 'Delete Event' : isClimber ? 'Delete Entry' : 'Delete Session'
   const canDelete = editing ? canDeleteEvent(editing, actor) : false
 
   async function submit() {
     setErr(null)
+    const endInput = effectiveEnd
     const startDay = start.slice(0, 10)
-    const endDay = end.slice(0, 10)
+    const endDay = endInput.slice(0, 10)
 
     if (allDay) {
       if (!startDay || !endDay) return setErr('Please pick a first and last day.')
       if (endDay < startDay) return setErr('The last day has to be on or after the first day.')
     } else {
       const startDate = new Date(start)
-      const endDate = new Date(end)
+      const endDate = new Date(endInput)
       if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) {
         return setErr('Please pick a valid start and end time.')
       }
@@ -155,12 +209,13 @@ export function SessionFormModal({
 
     // All-day events take plain dates, and Google wants the end date exclusive.
     const startValue = allDay ? startDay : new Date(start).toISOString()
-    const endValue = allDay ? shiftDay(endDay, 1) : new Date(end).toISOString()
+    const endValue = allDay ? shiftDay(endDay, 1) : new Date(endInput).toISOString()
 
     setSaving(true)
     try {
+      let written: EntryWrite | null = null
       if (editing) {
-        await updateEvent(
+        written = await updateEvent(
           editing,
           {
             start: startValue,
@@ -172,12 +227,12 @@ export function SessionFormModal({
           user,
         )
       } else if (mode.kind === 'session') {
-        await createSupervisorSession(
+        written = await createSupervisorSession(
           { start: startValue, end: endValue, description, summary: summary.trim() },
           user,
         )
-      } else if (mode.kind === 'request') {
-        await createSessionRequest(
+      } else if (mode.kind === 'climber') {
+        written = await createClimbingTime(
           { start: startValue, end: endValue, summary: summary.trim() },
           user,
         )
@@ -187,6 +242,10 @@ export function SessionFormModal({
           user,
         )
       }
+      if (!editing && !allDay) {
+        rememberDuration(user.uid, (new Date(endValue).getTime() - new Date(startValue).getTime()) / 60000)
+      }
+      written?.removed.forEach(onDeleted)
       onDone()
       onClose()
     } catch (e) {
@@ -214,10 +273,9 @@ export function SessionFormModal({
   return (
     <Modal onClose={onClose}>
       <h2 className="text-lg font-black text-neutral-900">{title}</h2>
-      {mode.kind === 'request' && !editing && (
+      {joining && (
         <p className="mt-1 text-sm text-neutral-500">
-          Any part of this time a supervisor already covers is skipped — you will only be asking for
-          what is still uncovered.
+          Adds your own entry beside it, at its hours unless you change them.
         </p>
       )}
 
@@ -230,7 +288,7 @@ export function SessionFormModal({
       />
       {!isSpecial && (
         <p className="mt-1 text-xs text-neutral-400">
-          Shown on the schedule. Leave it blank to use the names of who is coming.
+          Shown on the schedule. Leave it blank to use your name.
         </p>
       )}
 
@@ -251,20 +309,53 @@ export function SessionFormModal({
         onChange={(e) => setStart(allDay ? `${e.target.value}T00:00` : e.target.value)}
       />
 
-      <Label>{allDay ? 'Last day' : 'Ends'}</Label>
-      <input
-        className="kbc-input"
-        type={allDay ? 'date' : 'datetime-local'}
-        value={allDay ? end.slice(0, 10) : end}
-        onChange={(e) => setEnd(allDay ? `${e.target.value}T00:00` : e.target.value)}
-      />
+      {!allDay && (
+        <div className="mt-3 flex rounded-lg bg-neutral-100 p-0.5 text-xs font-bold">
+          <TimingTab active={byDuration} onClick={() => switchTiming(true)}>
+            Duration
+          </TimingTab>
+          <TimingTab active={!byDuration} onClick={() => switchTiming(false)}>
+            End time
+          </TimingTab>
+        </div>
+      )}
+
+      {!allDay && byDuration ? (
+        <>
+          <Label>Duration</Label>
+          <select
+            className="kbc-input"
+            value={duration}
+            onChange={(e) => setDuration(Number(e.target.value))}
+          >
+            {DURATION_OPTIONS.map((m) => (
+              <option key={m} value={m}>
+                {formatDuration(m)}
+              </option>
+            ))}
+          </select>
+          <p className="mt-1 text-xs text-neutral-400">
+            Ends {formatEnd(effectiveEnd)}. New entries start from the last duration you used.
+          </p>
+        </>
+      ) : (
+        <>
+          <Label>{allDay ? 'Last day' : 'Ends'}</Label>
+          <input
+            className="kbc-input"
+            type={allDay ? 'date' : 'datetime-local'}
+            value={allDay ? end.slice(0, 10) : end}
+            onChange={(e) => setEnd(allDay ? `${e.target.value}T00:00` : e.target.value)}
+          />
+        </>
+      )}
       {allDay && (
         <p className="mt-1 text-xs text-neutral-400">
           The last day is included — set it to the first day for a single-day event.
         </p>
       )}
 
-      {!isRequest && !isClimber && (
+      {!isClimber && (
         <>
           <Label>Notes (optional)</Label>
           <input
@@ -293,7 +384,7 @@ export function SessionFormModal({
           className="flex-1 rounded-xl p-3 text-center text-sm font-extrabold text-white disabled:opacity-60"
           style={{ backgroundColor: KBC.cyan }}
         >
-          {saving ? 'Saving…' : editing ? 'Save changes' : 'Confirm'}
+          {saving ? 'Saving…' : editing ? 'Save changes' : joining ? 'Join' : 'Confirm'}
         </button>
       </div>
 
@@ -318,4 +409,43 @@ function Label({ children }: { children: React.ReactNode }) {
       {children}
     </label>
   )
+}
+
+function TimingTab({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean
+  onClick: () => void
+  children: React.ReactNode
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`flex-1 rounded-md py-1.5 ${active ? 'bg-white text-neutral-900 shadow-sm' : 'text-neutral-500'}`}
+    >
+      {children}
+    </button>
+  )
+}
+
+/** Every duration the picker offers, in its 15-minute steps. */
+const DURATION_OPTIONS = Array.from(
+  { length: MAX_DURATION_MINUTES / DURATION_STEP_MINUTES },
+  (_, i) => (i + 1) * DURATION_STEP_MINUTES,
+)
+
+/** A datetime-local value moved on by some minutes, still as a datetime-local value. */
+function addMinutes(local: string, minutes: number): string {
+  const d = new Date(local)
+  if (Number.isNaN(d.getTime())) return local
+  return toLocalInput(new Date(d.getTime() + minutes * 60000))
+}
+
+function formatEnd(local: string): string {
+  const d = new Date(local)
+  if (Number.isNaN(d.getTime())) return '—'
+  return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 }
