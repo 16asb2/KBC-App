@@ -4,6 +4,11 @@ All notable changes to KBC Scheduler are documented here.
 
 ---
 
+## [Unreleased] — 2026-12-20, calendar changes checked by the server
+
+### Security
+- **Members can no longer edit the calendar behind the app's back.** To show the schedule, the app used to fetch a Google Calendar key that could also write, and every signed-in member got one. The rules on who may change what were checked by the app alone, so a member who copied the key out of their browser could edit or delete anything on the calendar. Now the key never leaves the Worker: the app asks it for each change, and the Worker checks the member's role from their record and applies the same rules before making it. The old way of getting a key stays on briefly, so copies of the app opened before this update keep working, and is then removed.
+
 ## [Unreleased] — 2026-12-20, iPhone fixes
 
 ### Fixed

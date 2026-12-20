@@ -151,7 +151,7 @@ export function EventDetailModal({
         {sharedRoster && onIt && (
           <button
             type="button"
-            onClick={() => void run(() => leaveSession(event.id, user))}
+            onClick={() => void run(() => leaveSession(event.id))}
             disabled={busy}
             className="w-full rounded-xl border p-3 text-center text-sm font-bold disabled:opacity-60"
             style={{ borderColor: KBC.pink, color: KBC.pink }}

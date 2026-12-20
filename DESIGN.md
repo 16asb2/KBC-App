@@ -107,7 +107,7 @@ The `HoldIcon` component in `components/badge-icon.tsx` renders 40 different cli
 |---|---|
 | **Move `isAdmin` to Firestore?** | Currently hardcoded in `constants/admins.ts` — can't change without a rebuild. Plan is to add `isAdmin` field to member docs and bootstrap via Firebase Console. Needs to happen before wider distribution. |
 | **Calendar ACL management in-app?** | Write operations no longer require per-user calendar sharing (v0.5). Read access still requires the calendar to be publicly readable or individually shared. In-app ACL grant/revoke (tied to the supervisor toggle) would be a polish improvement but is no longer blocking. |
-| **Calendar writes are guarded client-side only** | The Worker hands the same `calendar.events` token to any signed-in user, and who may create or delete a session is checked in `web/src/services/calendar.ts` before the call. Firestore rules cannot guard Google Calendar, so a member could take a token the Worker gave them and call the Calendar API directly. The fix is to move writes behind the Worker — it would hold the scope, verify the caller's Firebase ID token, and enforce the role itself — so no browser ever holds a write-capable token. Deferred: it turns the Worker from one endpoint into a real API. |
+| **Retire `/getAdminCalendarToken`** | Calendar reads and writes now go through the Worker's `/calendar` endpoint (see *Calendar through the Worker* below), but the old endpoint, which hands any signed-in member a write-capable admin Calendar token, is still served so copies of the app loaded before the switch keep showing the schedule. Until it is removed, the hole the switch closes stays open. Remove it, and redeploy the Worker, once open copies have updated — they check on every return to the foreground. |
 | **Private member details — phase 2** | `users/{uid}` no longer *needs* to hold anything private (see *Private member details* below), but nothing yet stops a client writing it there. Once `scripts/migrate-private-fields.mjs` has run and old app builds have aged out: add a rule refusing the private fields on `users/{uid}`, drop the legacy clause in `recordEmailIsCallers`, and drop the legacy email lookups in `services/profiles.ts` and `admin-web/`. |
 | **Join a legal-name claim to its old private record** | A name claim moves a membership but leaves the old record's contact details and waivers in `userPrivate/{oldUid}` (by design — a name proves nothing). The new record's `linkedFrom` points at it, but no screen offers an admin a one-click merge yet; it is a manual copy. |
 | **Punch pass vs membership model** | Both exist but the distinction isn't fully enforced in the UI. What exactly can punch pass holders do vs full members? |
@@ -275,6 +275,20 @@ The `isAdmin(email, profileIsAdmin?)` helper in `constants/admins.ts` checks bot
 Matching on a **legal name** is the member app's alone. It proves nothing — a legal name is public knowledge around a gym — so it needs the member to pick their own record out of a masked list, and the rules refuse to carry roles across it (the claimed record's flags travel as `claimedRoles` for an admin to grant deliberately). An admin whose record is filed under an address they no longer use therefore signs into the member app first; the admin panel does not offer that path, and its Access Denied screen says where to go.
 
 ---
+
+## Calendar through the Worker (v0.12)
+
+Supersedes the token-handout design below, kept for its history.
+
+The app never holds a Google Calendar credential. `web/src/services/calendar.ts` sends one request per operation to the Worker's `POST /calendar` — `{ op, ...args }` with the member's Firebase ID token — and the Worker (`worker/src/calendarOps.ts`) runs it:
+
+- **Reads** (`list`, `get`) need only a valid sign-in, as before, so someone halfway through setup still sees the schedule.
+- **Changes** (`createSession`, `createClimbing`, `createSpecial`, `update`, `delete`, `leave`) first load the caller from their own `users/{uid}`, read through Firestore's REST API *with the caller's token* — so the Worker needs no service account and sees only what the caller could. Roles there are trustworthy because the rules stop members setting their own. The super-admin is recognised by verified email too.
+- **The rules are shared, not copied.** The Worker imports `web/src/domain/calendarPermissions.ts`, `calendarSession.ts` and `calendarEvent.ts` as they are: the app uses them to decide what to offer, the Worker to decide what to allow. They import each other by relative `.ts` path, with no browser, Firebase or Vite dependency, because Node runs the Worker's tests on them through type stripping.
+- **Nothing the request says about the entry is trusted.** An edit or delete names an event id; the Worker reads that event from Google and checks the stored kind and owner. A create takes only times, title and notes; owner, kind and roster come from the sign-in and the operation.
+- **Bounds:** titles ≤ 200 characters, notes ≤ 4,000; sessions and climbing time ≤ 16 h; special events ≤ 62 days; a listing ≤ 400 days.
+
+The app still runs the same checks before sending, so a refused action is answered without a round trip, but they are not what stops it.
 
 ## Calendar Mediator Architecture (v0.5)
 

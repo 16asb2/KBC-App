@@ -232,10 +232,7 @@ export function SessionFormModal({
           user,
         )
       } else if (mode.kind === 'climber') {
-        written = await createClimbingTime(
-          { start: startValue, end: endValue, summary: summary.trim() },
-          user,
-        )
+        written = await createClimbingTime({ start: startValue, end: endValue, summary: summary.trim() })
       } else {
         await createSpecialEvent(
           { summary: summary.trim(), start: startValue, end: endValue, allDay, description },
