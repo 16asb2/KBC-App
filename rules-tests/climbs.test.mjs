@@ -64,6 +64,32 @@ for (const [what, [path, data]] of Object.entries(RECORDS)) {
   })
 }
 
+test('a grade vote saved with a climb must be on the scale, or absent', async () => {
+  const db = asUser('jane')
+  const climb = { uid: 'jane', locationId: 'kbc', name: 'Slab' }
+  const existing = doc(db, 'climbLogs', 'kbc1')
+  let n = 0
+  for (const gradeVote of [null, 0, 2.75, 4]) {
+    await assertSucceeds(setDoc(doc(db, 'climbLogs', `ok${n++}`), { ...climb, gradeVote }))
+    await assertSucceeds(updateDoc(existing, { gradeVote }))
+  }
+  for (const gradeVote of [-1, 4.1, 500, NaN, Infinity, 'Black', [4]]) {
+    await assertFails(setDoc(doc(db, 'climbLogs', `bad${n++}`), { ...climb, gradeVote }))
+    await assertFails(updateDoc(existing, { gradeVote }))
+  }
+})
+
+test('a climb already holding an odd grade vote can still be edited and corrected', async () => {
+  await testEnv.withSecurityRulesDisabled((ctx) =>
+    updateDoc(doc(ctx.firestore(), 'climbLogs', 'kbc1'), { gradeVote: 9 }),
+  )
+  const ref = doc(asUser('jane'), 'climbLogs', 'kbc1')
+  // The edit form sends the existing vote back with everything else.
+  await assertSucceeds(updateDoc(ref, { name: 'Slab again', gradeVote: 9 }))
+  await assertSucceeds(updateDoc(ref, { gradeVote: 3 }))
+  await assertFails(updateDoc(ref, { gradeVote: 9 }))
+})
+
 test('climbs at KBC are readable by members, the rest only by their owner', async () => {
   const bob = asUser('bob')
   await assertSucceeds(getDoc(doc(bob, 'climbLogs', 'kbc1')))
