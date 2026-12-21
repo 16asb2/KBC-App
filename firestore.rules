@@ -100,6 +100,15 @@ service cloud.firestore {
       );
     }
 
+    // An edit to something that is the caller's and stays the caller's. Checking
+    // only who owned it before would let a member hand their own climb to
+    // someone else's account, where it reads as that person's.
+    function updatesOwnRecord() {
+      return isAuthenticated() &&
+        resource.data.uid == request.auth.uid &&
+        request.resource.data.get('uid', '') == request.auth.uid;
+    }
+
     // What an ordinary member may change on a boulder: their own like and their
     // own grade vote, and nothing else.
     //
@@ -538,7 +547,8 @@ service cloud.firestore {
                                resource.data.locationId == 'kbc'
                             );
       allow create:         if isAuthenticated() && request.resource.data.uid == request.auth.uid;
-      allow update, delete: if isAuthenticated() && resource.data.uid == request.auth.uid;
+      allow update:         if updatesOwnRecord();
+      allow delete:         if isAuthenticated() && resource.data.uid == request.auth.uid;
 
       // A climb's photo, held apart from the log document — see the boulders
       // media rule above for why. Owner-only, including for KBC logs: the
@@ -550,8 +560,9 @@ service cloud.firestore {
       // the parent: a get() here would bill a document read on every single
       // evaluation of this rule.
       match /media/{mediaId} {
-        allow read, update, delete: if isAuthenticated() && resource.data.uid == request.auth.uid;
-        allow create:               if isAuthenticated() && request.resource.data.uid == request.auth.uid;
+        allow read, delete: if isAuthenticated() && resource.data.uid == request.auth.uid;
+        allow create:       if isAuthenticated() && request.resource.data.uid == request.auth.uid;
+        allow update:       if updatesOwnRecord();
       }
     }
 
@@ -559,14 +570,16 @@ service cloud.firestore {
     match /climbLocations/{locId} {
       allow read:           if isAuthenticated() && resource.data.uid == request.auth.uid;
       allow create:         if isAuthenticated() && request.resource.data.uid == request.auth.uid;
-      allow update, delete: if isAuthenticated() && resource.data.uid == request.auth.uid;
+      allow update:         if updatesOwnRecord();
+      allow delete:         if isAuthenticated() && resource.data.uid == request.auth.uid;
     }
 
     // ── personalProblems/{id} ────────────────────────────────────────────────
     match /personalProblems/{problemId} {
       allow read:           if isAuthenticated() && resource.data.uid == request.auth.uid;
       allow create:         if isAuthenticated() && request.resource.data.uid == request.auth.uid;
-      allow update, delete: if isAuthenticated() && resource.data.uid == request.auth.uid;
+      allow update:         if updatesOwnRecord();
+      allow delete:         if isAuthenticated() && resource.data.uid == request.auth.uid;
     }
 
     // ── gymStatus/{doc} ──────────────────────────────────────────────────────
