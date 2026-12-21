@@ -12,6 +12,13 @@ All notable changes to KBC Scheduler are documented here.
 ### Changed
 - **The admin panel is for admins only.** Supervisors could sign in to it too. Now only admins and the KBC master account can.
 
+### Security
+- **Text written by members can no longer run code in the admin panel.** Names, notes and other stored text were put on the page as they were, so a member could save a name containing a script and have it run as whichever admin opened the Sign-In Book, Purchases or an import preview. Every value is now shown as plain text, on every screen, and a test feeds hostile text to each one.
+- **A member's record can't tick its own Admin box.** The *Roles to review* note is stored where the member can write it, and it pre-ticked the role boxes when an admin opened them, so saving an unrelated edit could have made that member an admin. The boxes now only ever show the roles someone has, the note is shown as text, and granting a role asks for confirmation.
+- **Waiver links open only if they are ordinary secure links.** A member could have stored one that ran code when an admin clicked it.
+- **CSV exports can't carry formulas.** Text that a spreadsheet would run is marked as text.
+- **The panel can't be embedded in another site,** where an admin could be tricked into clicking its buttons, and browsers now always check for its latest version.
+
 ## [Unreleased] — 2026-12-20, iPhone fixes
 
 ### Fixed
