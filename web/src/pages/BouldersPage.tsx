@@ -21,8 +21,8 @@ import {
   saveTapeColorPool,
   saveBoulderProjects,
   saveBoulderRatings,
+  setGradeVote,
   toggleLike,
-  updateBoulder,
   type Boulder,
   type BoulderSeason,
 } from '@/services/boulders'
@@ -177,7 +177,7 @@ export function BouldersPage() {
     setBoulders((prev) => prev.map((b) => (b.id === boulder.id ? { ...b, gradeVotes: updated } : b)))
     setViewBoulder((prev) => (prev?.id === boulder.id ? { ...prev, gradeVotes: updated } : prev))
     try {
-      await updateBoulder(boulder.id, { gradeVotes: updated })
+      await setGradeVote(boulder.id, userUid, grade < 0 ? null : grade)
     } catch {
       setBoulders((prev) => prev.map((b) => (b.id === boulder.id ? { ...b, gradeVotes: oldVotes } : b)))
       setViewBoulder((prev) => (prev?.id === boulder.id ? { ...prev, gradeVotes: oldVotes } : prev))
@@ -442,7 +442,7 @@ export function BouldersPage() {
           logs={logsByProblem[viewBoulder.internalId] ?? []}
           uid={userUid}
           userName={profile?.preferredName || user?.displayName || user?.email || 'Unknown'}
-          canEdit={privileged || viewBoulder.createdByUid === userUid}
+          canEdit={privileged}
           canRemove={adminUser}
           onEdit={() => setFormMode({ type: 'edit', boulder: viewBoulder })}
           onClose={() => setViewBoulder(null)}

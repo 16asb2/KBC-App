@@ -100,15 +100,40 @@ service cloud.firestore {
       );
     }
 
-    // Fields that only admins/supervisors may change on a boulder document.
-    // Regular members can update any other field (grade votes,
-    // badge votes, updatedAt, etc.) without restriction.
-    function touchesBoulderAdminFields() {
-      return request.resource.data.diff(resource.data).affectedKeys().hasAny([
-        'name', 'setter', 'setterEmail', 'seasonId',
-        'locations', 'photo', 'thumb', 'removed', 'internalId', 'local', 'area',
-        'permissions', 'createdAt'
-      ]);
+    // What an ordinary member may change on a boulder: their own like and their
+    // own grade vote, and nothing else.
+    //
+    // This used to be a list of fields they could NOT touch, which left every
+    // field missing from it open — tapeColor, number, createdByUid — and let
+    // them rewrite everybody's likes and votes, both being one shared field.
+    function onlyChangesOwnLikeAndVote() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      return changed.hasOnly(['likes', 'gradeVotes', 'updatedAt']) &&
+        (!changed.hasAny(['updatedAt']) || isDatedNow(request.resource.data.updatedAt)) &&
+        (!changed.hasAny(['likes']) || onlyOwnLikeChanged()) &&
+        (!changed.hasAny(['gradeVotes']) || onlyOwnVoteChanged());
+    }
+
+    // `likes` is a list of uids. The size check refuses the same uid twice,
+    // which a comparison of sets cannot see and the like count would.
+    function onlyOwnLikeChanged() {
+      let before = resource.data.get('likes', []) is list ? resource.data.get('likes', []) : [];
+      let after = request.resource.data.get('likes', null);
+      return after is list &&
+        after.size() == after.toSet().size() &&
+        after.toSet().difference(before.toSet()).hasOnly([request.auth.uid]) &&
+        before.toSet().difference(after.toSet()).hasOnly([request.auth.uid]);
+    }
+
+    // `gradeVotes` is uid -> position on the 0–4 bar (web/src/domain/gradeVote.ts).
+    function onlyOwnVoteChanged() {
+      let before = resource.data.get('gradeVotes', {}) is map ? resource.data.get('gradeVotes', {}) : {};
+      let after = request.resource.data.get('gradeVotes', null);
+      return after is map &&
+        after.diff(before).affectedKeys().hasOnly([request.auth.uid]) &&
+        (!(request.auth.uid in after) ||
+          (after[request.auth.uid] is number &&
+           after[request.auth.uid] >= 0 && after[request.auth.uid] <= 4));
     }
 
     // Fields that only admins/supervisors may change on a member document.
@@ -481,7 +506,7 @@ service cloud.firestore {
       allow read:           if isAuthenticated();
       allow create, delete: if isSupervisorOrAdmin();
       allow update:         if isSupervisorOrAdmin() ||
-                               (isAuthenticated() && !touchesBoulderAdminFields());
+                               (isAuthenticated() && onlyChangesOwnLikeAndVote());
 
       match /comments/{commentId} {
         allow read:           if isAuthenticated();
@@ -497,8 +522,7 @@ service cloud.firestore {
 
       // The boulder's full picture, held apart from the document so that a
       // query over this collection does not download it. Same permission as
-      // the `photo` field it replaces — 'photo' is in
-      // touchesBoulderAdminFields, so setting it was already admin-only.
+      // the `photo` field it replaces, which only they could set.
       match /media/{mediaId} {
         allow read:  if isAuthenticated();
         allow write: if isSupervisorOrAdmin();
