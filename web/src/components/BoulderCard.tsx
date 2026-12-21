@@ -42,8 +42,8 @@ export function BoulderCard({
   onToggleLike: () => void
 }) {
   const agg = useMemo(
-    () => computeAggregates(logs, boulder.setterGradeVote, boulder.setterBadges),
-    [logs, boulder.setterGradeVote, boulder.setterBadges],
+    () => computeAggregates(logs, boulder.setterBadges),
+    [logs, boulder.setterBadges],
   )
   const myLog = useMemo(() => getPersonalStatus(logs, uid), [logs, uid])
   const shownBadges = agg.topBadges.slice(0, CARD_BADGES)

@@ -1,6 +1,10 @@
 // Ported from mobile@1cdfada/app/(tabs)/boulders.tsx's filter state. Persistence uses
 // localStorage instead of expo-file-system.
 
+import { GRADE_BAND_COUNT } from '@/domain/gradeVote'
+import { communityGradeIndex } from '@/domain/summaries'
+import type { Boulder } from '@/services/boulders'
+
 export type SortKey = 'number' | 'name' | 'grade' | 'popular' | 'setter' | 'updatedAt'
 
 /**
@@ -13,6 +17,27 @@ export type SortKey = 'number' | 'name' | 'grade' | 'popular' | 'setter' | 'upda
  */
 export function popularityScore(likeCount: number, climbedCount: number): number {
   return likeCount + climbedCount
+}
+
+/**
+ * Whether a boulder is one of the grades picked in the filter.
+ *
+ * Goes by `communityGradeIndex`, the grade the card and the season summary show.
+ * This used to go by the votes saved with logged climbs, so a boulder could
+ * read Pink and not be found under Pink.
+ */
+export function matchesGradeFilter(b: Boulder, grades: readonly number[]): boolean {
+  if (grades.length === 0) return true
+  const grade = communityGradeIndex(b, GRADE_BAND_COUNT)
+  return grade !== null && grades.includes(grade)
+}
+
+/** For sorting by that same grade. Ungraded boulders come before White. */
+export function compareByGrade(a: Boulder, b: Boulder): number {
+  return (
+    (communityGradeIndex(a, GRADE_BAND_COUNT) ?? -1) -
+    (communityGradeIndex(b, GRADE_BAND_COUNT) ?? -1)
+  )
 }
 
 export type SortDir = 'asc' | 'desc'

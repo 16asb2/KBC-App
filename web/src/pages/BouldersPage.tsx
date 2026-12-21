@@ -10,7 +10,7 @@ import { KBC } from '@/constants/theme'
 import { useAuth } from '@/context/AuthContext'
 import { useProfile } from '@/context/ProfileContext'
 import { computeAggregates } from '@/domain/climbAggregates'
-import { boulderFilterCount, DEFAULT_BOULDER_FILTER, loadSavedBoulderFilters, popularityScore, saveBoulderFilters, type BoulderFilterState, type SortDir, type SortKey } from '@/domain/boulderFilters'
+import { boulderFilterCount, compareByGrade, DEFAULT_BOULDER_FILTER, loadSavedBoulderFilters, matchesGradeFilter, popularityScore, saveBoulderFilters, type BoulderFilterState, type SortDir, type SortKey } from '@/domain/boulderFilters'
 import { isAdmin, isPrivileged } from '@/domain/roles'
 import {
   getBouldersForSeason,
@@ -228,7 +228,7 @@ export function BouldersPage() {
 
   const boulderAggregates = useMemo(() => {
     const map: Record<string, ReturnType<typeof computeAggregates>> = {}
-    for (const b of boulders) map[b.internalId] = computeAggregates(logsByProblem[b.internalId] ?? [], b.setterGradeVote, b.setterBadges)
+    for (const b of boulders) map[b.internalId] = computeAggregates(logsByProblem[b.internalId] ?? [], b.setterBadges)
     return map
   }, [boulders, logsByProblem])
 
@@ -247,12 +247,7 @@ export function BouldersPage() {
     let list = [...boulders]
 
     if (filters.locations.length) list = list.filter((b) => b.locations.some((l) => filters.locations.includes(l)))
-    if (filters.grades.length) {
-      list = list.filter((b) => {
-        const avg = boulderAggregates[b.internalId]?.avgGrade
-        return avg !== null && avg !== undefined && filters.grades.includes(Math.round(avg))
-      })
-    }
+    list = list.filter((b) => matchesGradeFilter(b, filters.grades))
     if (filters.badges.length) {
       list = list.filter((b) => {
         const logs = logsByProblem[b.internalId] ?? []
@@ -278,11 +273,8 @@ export function BouldersPage() {
           return dir * (a.number - b.number)
         case 'name':
           return dir * (a.name || `#${a.number}`).localeCompare(b.name || `#${b.number}`)
-        case 'grade': {
-          const ag = boulderAggregates[a.internalId]?.avgGrade ?? -1
-          const bg = boulderAggregates[b.internalId]?.avgGrade ?? -1
-          return dir * (ag - bg)
-        }
+        case 'grade':
+          return dir * compareByGrade(a, b)
         case 'popular': {
           const ap = popularityScore(a.likes.length, boulderAggregates[a.internalId]?.climbedCount ?? 0)
           const bp = popularityScore(b.likes.length, boulderAggregates[b.internalId]?.climbedCount ?? 0)

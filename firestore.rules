@@ -546,8 +546,9 @@ service cloud.firestore {
     // KBC logs (locationId == 'kbc') are readable by all members — used for
     // community stats on boulder cards. Logs at other locations are private.
     match /climbLogs/{logId} {
-      // A log's gradeVote counts in the Boulders tab's grade filter and sort, so one
-      // vote of 500 would decide where it lands. Null, or absent, is no vote.
+      // Keeps a log's gradeVote on the scale. The app no longer averages these —
+      // older builds do, for the grade filter, where one vote of 500 would decide
+      // it. Null, or absent, is no vote.
       function hasValidGradeVote() {
         let vote = request.resource.data.get('gradeVote', null);
         return vote == null || isOnGradeScale(vote);
