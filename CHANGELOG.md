@@ -20,6 +20,7 @@ All notable changes to KBC Scheduler are documented here.
 - **Boulder comments can only be posted as yourself.** The database accepted a comment under any name, and let members change the name on their own comments afterwards. A comment must now carry its author's own account and name, and can't be edited once posted. Members can still delete their own, and supervisors and admins can delete any.
 - **Members can change only their own like and grade vote on a boulder.** Someone bypassing the app could change everyone's, along with the boulder's tape colour, its number and who it was added by.
 - **A logged climb can't be moved to someone else's account.** A member bypassing the app could change who one of their own climbs belonged to, so it counted as another member's. The same is now refused for climb photos, saved climbing locations and personal problems.
+- **A grade vote saved with a climb must be on the scale.** A member bypassing the app could record an impossible one, enough to decide alone where the boulder lands in the Boulders tab's grade filter and sorting.
 - **CSV exports can't carry formulas.** Text that a spreadsheet would run is marked as text.
 - **The panel can't be embedded in another site,** where an admin could be tricked into clicking its buttons, and browsers now always check for its latest version.
 
