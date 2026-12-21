@@ -4,6 +4,14 @@ All notable changes to KBC Scheduler are documented here.
 
 ---
 
+## [Unreleased] — 2026-12-21, admin panel
+
+### Added
+- **Activity tab in the admin panel.** A table of every change made in the member app and in the panel: when, who, what, to whom, and the details. It covers sign-ins, purchases, punches and passes, calendar entries, member records, waivers, boulders, and climb logs. It can be searched, filtered by date and exported to CSV. Only admins can read it, and nobody can edit or delete an entry. Private details such as phone numbers are named, never quoted, and climbs outside KBC and boulder ratings are recorded without saying which. It starts empty: changes made before this aren't in it.
+
+### Changed
+- **The admin panel is for admins only.** Supervisors could sign in to it too. Now only admins and the KBC master account can.
+
 ## [Unreleased] — 2026-12-20, iPhone fixes
 
 ### Fixed

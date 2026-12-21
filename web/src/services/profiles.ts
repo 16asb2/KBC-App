@@ -12,6 +12,7 @@ import {
   where,
 } from 'firebase/firestore'
 import { auth, db } from '@/lib/firebase'
+import { describeProfileUpdate, isLoggableProfileUpdate } from '@/domain/activityLog'
 import { nextAccessPass } from '@/domain/membership'
 import {
   findRecordsByLegalName,
@@ -29,6 +30,7 @@ import {
   withoutPrivateFields,
   type PrivateProfileFields,
 } from '@/domain/memberPrivacy'
+import { logActivity } from '@/services/activityLog'
 import type { EmergencyContact, UserProfile } from '@/types/member'
 
 // A member's record is two documents: `users/{uid}`, which every signed-in
@@ -233,6 +235,11 @@ async function linkRecordToUid(
   // main one exists.
   await setDoc(doc(db, USERS, uid), defined(linked))
   await setDoc(privateRef(uid), linkedPrivate)
+  void logActivity({
+    action: 'Joined their account to an existing record',
+    target: linked.legalName ?? linked.name,
+    detail: byEmail ? 'matched by email' : 'matched by legal name',
+  })
 
   // The old document is now a copy of the one just written, and removing it is
   // part of the join rather than tidying afterwards: leaving it standing is the
@@ -401,6 +408,7 @@ export async function createSelfRegisteredProfile(
     ...(preferredEmail ? { preferredEmail } : {}),
   }
   await createRecord(uid, fresh)
+  void logActivity({ action: 'Registered as a new member', target: legalName })
   return { uid, ...fresh, emailKey: emailKeyOf(email) }
 }
 
@@ -612,8 +620,12 @@ export async function updateProfile(
   uid: string,
   updates: Partial<Omit<UserProfile, 'uid' | 'memberSince'>>,
   updatedByEmail: string,
+  /** What to call this in the activity log, where the fields alone would mislead. */
+  loggedAs?: string,
 ): Promise<void> {
   const { main, priv } = splitProfileFields(updates)
+  const loggable = isLoggableProfileUpdate(updates)
+  const before = loggable ? await peekRecord(uid, Object.keys(priv).length > 0) : null
   await writePrivate(uid, priv)
   await updateDoc(
     doc(db, USERS, uid),
@@ -623,6 +635,31 @@ export async function updateProfile(
       lastUpdatedAt: new Date().toISOString(),
     }),
   )
+  const activity = loggable ? describeProfileUpdate(before, updates) : null
+  if (activity) {
+    void logActivity({
+      action: loggedAs ?? activity.action,
+      target: before?.preferredName || before?.legalName || before?.name || uid,
+      detail: activity.detail,
+    })
+  }
+}
+
+/**
+ * A record as it stood before a write, for the activity log to say what
+ * changed. Never throws: a supervisor recording a waiver may not read the
+ * member's private half, and that must not stop the waiver.
+ */
+async function peekRecord(uid: string, withPrivate: boolean): Promise<UserProfile | null> {
+  try {
+    const snap = await getDoc(doc(db, USERS, uid))
+    if (!snap.exists()) return null
+    const main = { uid, ...(snap.data() as StoredProfile) }
+    if (!withPrivate) return main
+    return mergePrivateFields(main, await readPrivate(uid).catch(() => null))
+  } catch {
+    return null
+  }
 }
 
 /** The member's own record, joined. Only for the signed-in member's own uid. */
@@ -670,6 +707,7 @@ export async function createNewMemberProfile(
     lastUpdatedAt: now,
   }
   await createRecord(uid, fresh)
+  void logActivity({ action: 'Added a member', target: legalName })
   return { uid, ...fresh, emailKey: emailKeyOf(email) }
 }
 
@@ -694,6 +732,6 @@ export async function checkAndClearLapsedPass(
   if (pass === null) return null
 
   const updates = { membershipAccessPass: pass }
-  await updateProfile(profile.uid, updates, updatedByEmail)
+  await updateProfile(profile.uid, updates, updatedByEmail, 'Pass expired (automatic)')
   return { ...profile, ...updates }
 }

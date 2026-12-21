@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Modal } from '@/components/Modal'
 import { KBC } from '@/constants/theme'
+import { describeEventTimes } from '@/domain/activityLog'
 import { eventKind, isAllDayEvent, isRequestedEvent, type EventKind } from '@/domain/calendarEvent'
 import { canDeleteEvent, type CalendarActor } from '@/domain/calendarPermissions'
 import { defaultTitleFor, hasCustomTitle, participantsFor } from '@/domain/calendarSession'
@@ -12,6 +13,7 @@ import {
   readLastDuration,
   rememberDuration,
 } from '@/domain/entryDuration'
+import { logActivity } from '@/services/activityLog'
 import {
   createClimbingTime,
   createSpecialEvent,
@@ -246,6 +248,28 @@ export function SessionFormModal({
         rememberDuration(user.uid, (new Date(endValue).getTime() - new Date(startValue).getTime()) / 60000)
       }
       written?.removed.forEach(onDeleted)
+      void logActivity({
+        action: editing
+          ? 'Edited a calendar entry'
+          : mode.kind === 'session'
+            ? 'Added a supervised session'
+            : mode.kind === 'climber'
+              ? 'Added climbing time'
+              : 'Added a special event',
+        target: written?.event.summary ?? summary.trim(),
+        detail: [
+          describeEventTimes(
+            written?.event ??
+              (allDay
+                ? { start: { date: startValue }, end: { date: endValue } }
+                : { start: { dateTime: startValue }, end: { dateTime: endValue } }),
+          ),
+          editing ? `was ${editing.summary ?? 'untitled'}, ${describeEventTimes(editing)}` : '',
+          written?.removed.length ? `merged with ${written.removed.length} other` : '',
+        ]
+          .filter(Boolean)
+          .join(' · '),
+      })
       onDone()
       onClose()
     } catch (e) {
@@ -261,6 +285,11 @@ export function SessionFormModal({
     setErr(null)
     try {
       await deleteEvent(editing, user)
+      void logActivity({
+        action: 'Deleted a calendar entry',
+        target: editing.summary ?? 'untitled',
+        detail: describeEventTimes(editing),
+      })
       onDeleted(editing.id)
       onDone()
       onClose()

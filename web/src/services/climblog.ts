@@ -1,5 +1,17 @@
-import { addDoc, collection, deleteDoc, doc, getDocs, query, updateDoc, where } from 'firebase/firestore'
+import {
+  addDoc,
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  query,
+  updateDoc,
+  where,
+} from 'firebase/firestore'
 import { db } from '@/lib/firebase'
+import { describeClimb } from '@/domain/activityLog'
+import { logActivity } from '@/services/activityLog'
 import { deletePhoto, readPhoto, writePhoto } from '@/services/photoStore'
 
 // Same `climbLogs/{id}` and `climbLocations/{id}` documents mobile/'s
@@ -150,15 +162,18 @@ export async function getMyLocations(uid: string): Promise<ClimbLocation[]> {
 
 export async function createLocation(data: Omit<ClimbLocation, 'id'>): Promise<ClimbLocation> {
   const ref = await addDoc(collection(db, 'climbLocations'), data)
+  void logActivity({ action: 'Added a climbing location', detail: 'private' })
   return docToLocation(ref.id, data)
 }
 
 export async function updateLocation(id: string, updates: Partial<Omit<ClimbLocation, 'id'>>): Promise<void> {
   await updateDoc(doc(db, 'climbLocations', id), updates)
+  void logActivity({ action: 'Edited a climbing location', detail: 'private' })
 }
 
 export async function deleteLocation(id: string): Promise<void> {
   await deleteDoc(doc(db, 'climbLocations', id))
+  void logActivity({ action: 'Deleted a climbing location', detail: 'private' })
 }
 
 // ─── Climb Logs API ───────────────────────────────────────────────────────────
@@ -178,6 +193,7 @@ export async function addClimb(
 ): Promise<PersonalClimb> {
   const ref = await addDoc(collection(db, 'climbLogs'), { ...entry, hasPhoto: Boolean(photo) })
   if (photo) await writePhoto('climbLogs', ref.id, photo, entry.uid)
+  void logActivity({ action: 'Logged a climb', detail: describeClimb(entry) })
   return docToClimb(ref.id, { ...entry, hasPhoto: Boolean(photo) })
 }
 
@@ -197,6 +213,9 @@ export async function updateClimb(
   if (photo !== undefined) fields.hasPhoto = Boolean(photo)
   await updateDoc(doc(db, 'climbLogs', id), fields)
   if (photo !== undefined) await writePhoto('climbLogs', id, photo, updates.uid)
+  void peekClimb(id).then((c) =>
+    logActivity({ action: 'Edited a logged climb', detail: describeClimb(c) }),
+  )
 }
 
 export async function getClimbPhoto(climbId: string): Promise<string> {
@@ -204,10 +223,22 @@ export async function getClimbPhoto(climbId: string): Promise<string> {
 }
 
 export async function deleteClimb(id: string): Promise<void> {
+  const before = await peekClimb(id)
   // The media subdocument first: once the parent is gone the rules can no
   // longer establish who owned it, and a subcollection outlives its parent.
   await deletePhoto('climbLogs', id)
   await deleteDoc(doc(db, 'climbLogs', id))
+  void logActivity({ action: 'Deleted a logged climb', detail: describeClimb(before) })
+}
+
+/** The climb as it stands, to name it in the activity log. Null if it can't be read. */
+async function peekClimb(id: string): Promise<Record<string, unknown> | null> {
+  try {
+    const snap = await getDoc(doc(db, 'climbLogs', id))
+    return snap.exists() ? snap.data() : null
+  } catch {
+    return null
+  }
 }
 
 /** Fetches all KBC climb logs across all users — used to compute aggregate stats for ClimbCards. */

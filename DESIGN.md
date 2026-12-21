@@ -519,3 +519,13 @@ so renaming "Artur super" leaves it a session.
 and deletes the climbing time they added. All of this is checked in the client
 only, like every calendar write — see *Calendar writes are guarded client-side
 only* above.
+
+## Activity log (v0.12)
+
+`activityLog/{id}` holds one row per change: `at`, `uid`, `email`, `name`, `source` (`app` or `admin`), `action`, `target`, `detail`. The admin panel's Activity tab reads it.
+
+- **Written by the client that made the change.** Firestore triggers in a Cloud Function would catch every write however it was made, but Cloud Functions need the paid Blaze plan. So `firestore.rules` guarantees that a row is honest about who (the caller's uid and address) and when (the server's clock), and that no row is ever altered or removed, by an admin included. It does not guarantee every change has a row: someone writing to Firestore outside the app could leave it out.
+- **Logging never fails a change.** `logActivity()` runs after the write and swallows its own errors.
+- **Not in it:** changes made straight in Google Calendar or the Firebase console, the migration scripts, copies of the app loaded before this shipped, and stamps that only accompany another change (`lastSignInAt`, the gym-open banner).
+- **Private details are named, never quoted.** Rows are permanent, so a phone number copied into one would outlive its removal from the profile. Climbs outside KBC and star ratings, which the rules keep from everyone but their owner, are logged as having happened and nothing more. `domain/activityLog.ts` holds the wording; its tests hold it to this.
+- **Calendar entries** are logged by the app after the change. Once calendar writes go through the Worker, it is the better place to write those rows from.
