@@ -1,6 +1,8 @@
-import { eventKind, isClimbSession } from '@/domain/calendarEvent'
-import { participantsFor } from '@/domain/calendarSession'
-import type { CalendarEvent } from '@/services/calendar'
+// Relative `.ts` imports on purpose: the Worker imports this file too, and
+// enforces these rules with it. See domain/calendarTypes.ts.
+import { eventKind, isClimbSession } from './calendarEvent.ts'
+import { participantsFor } from './calendarSession.ts'
+import type { CalendarEvent } from './calendarTypes.ts'
 
 /**
  * Who may do what to a calendar entry.
@@ -18,10 +20,9 @@ import type { CalendarEvent } from '@/services/calendar'
  *    entries *they made*. Someone else's entry, a supervisor's session, and
  *    every special event are read-only to them.
  *
- * This is UX only, exactly like the client-side role checks elsewhere in the
- * app. The real enforcement problem is that the Worker hands a write-capable
- * Calendar token to any signed-in user — see the open question in DESIGN.md
- * about moving calendar writes behind the Worker.
+ * The app uses these to decide what to offer; the Worker (worker/src/) imports
+ * this same file and refuses any change they don't allow, since every calendar
+ * write goes through it and no member holds a Calendar token.
  */
 export type CalendarActor = {
   uid: string

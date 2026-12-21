@@ -160,7 +160,7 @@ export function EventDetailModal({
             type="button"
             onClick={() =>
               void run(async () => {
-                await leaveSession(event.id, user)
+                await leaveSession(event.id)
                 void logActivity({
                   action: 'Left a session',
                   target: event.summary ?? 'untitled',

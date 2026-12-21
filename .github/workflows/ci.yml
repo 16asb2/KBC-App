@@ -62,9 +62,10 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v7
         with:
-          # This job has a hard floor the others don't: the tests import
-          # src/verifyIdToken.ts directly and lean on Node's type stripping,
-          # which keeps the Worker free of a bundler and a test framework.
+          # This job has a hard floor the others don't: the tests import the
+          # Worker's .ts sources, and web/'s calendar rule files they share,
+          # directly and lean on Node's type stripping, which keeps the Worker
+          # free of a bundler and a test framework.
           # Stripping is only on by default from 22.18 — below that the import
           # fails with ERR_UNKNOWN_FILE_EXTENSION. Don't lower this one.
           node-version: 24
@@ -78,8 +79,9 @@ jobs:
         run: npm run typecheck
 
       # Covers the JWT forgeries a verifier has to reject (alg:none, HS256
-      # confusion, tampering, cross-project aud/iss) and that opaque Google
-      # access tokens are refused — the hole fixed in 7f000e7.
+      # confusion, tampering, cross-project aud/iss), that opaque Google
+      # access tokens are refused — the hole fixed in 7f000e7 — and who may
+      # make which calendar change through /calendar.
       - name: Test
         run: npm test
 

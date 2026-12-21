@@ -1,6 +1,8 @@
-import { KBC } from '@/constants/theme'
-import type { CalendarEvent } from '@/services/calendar'
-import { isSameDay } from '@/utils/datetime'
+// Relative `.ts` imports on purpose: the Worker imports this file too. See
+// domain/calendarTypes.ts.
+import { KBC } from '../constants/theme.ts'
+import type { CalendarEvent } from './calendarTypes.ts'
+import { isSameDay } from '../utils/datetime.ts'
 
 // ─── Classification ──────────────────────────────────────────────────────────
 //

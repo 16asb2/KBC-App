@@ -12,9 +12,12 @@ admin-web/    — Legacy standalone admin panel (single HTML file, Firebase
                 retirement once web/'s admin screens fully cover it.
 worker/       — Cloudflare Worker (`kbc-admin-token`). The live admin-token
                 service, despite the env var pointing at it being named
-                *_CLOUD_FUNCTIONS_BASE_URL. Mediates Google Calendar access
-                through the KBC admin account without exposing its OAuth
-                credentials to any client. Accepts a Firebase ID token and
+                *_CLOUD_FUNCTIONS_BASE_URL. Every read and write of the KBC
+                Google Calendar goes through its `/calendar` endpoint, which
+                holds the KBC admin account's credentials and enforces who may
+                change what, using web/'s own calendar rule files
+                (web/src/domain/calendar*.ts — keep those free of browser,
+                Firebase and `@/` imports). Accepts a Firebase ID token and
                 nothing else — it used to also take a Google OAuth access
                 token, which any Google user could supply, so that path was
                 removed rather than repaired.
@@ -61,7 +64,7 @@ if ever needed — everything is in the commits, nothing was force-purged.
 - **Firestore data model and security rules** are shared by `web/` and `admin-web/` — `firestore.rules` is the single source of truth for access control, and client-side role checks are UX only
 - **A member's record is two documents**: `users/{uid}` (readable by every member — names, pass, punches, roles) and `userPrivate/{uid}` (member and admins only — contact details, emergency contact, notes, waivers). Rules grant whole documents, so a private field on `users/{uid}` is public to the membership. Both clients keep the field list; see `DESIGN.md`
 - **Every change is logged** to `activityLog`, which the admin panel's Activity tab shows. In `web/` the service functions call `logActivity()` (`web/src/services/activityLog.ts`) after each write, and the two calendar modals do for calendar entries; `admin-web/` has its own copy. A new write needs a call too. See *Activity log* in `DESIGN.md`
-- **Google Calendar access is always mediated** through the `worker/` Cloudflare Worker (a signed-in user's credential in, a short-lived Calendar access token for the KBC admin account out) — never embed the KBC admin account's OAuth client secret or refresh token in any client bundle. That token carries `calendar.events`, so it can write: who may create or delete a session is enforced in `web/src/services/calendar.ts`, client-side only. See the open question in `DESIGN.md` about moving writes behind the Worker.
+- **Google Calendar access is always mediated** through the `worker/` Cloudflare Worker: the app sends a signed-in member's Firebase ID token and names an operation ("add my climbing time 5–7", "delete entry X"); the Worker reads the caller's role and name from their own `users/{uid}` record (with their token, so `firestore.rules` applies), checks the operation against the shared calendar rules, and makes the change with the KBC admin account's token, which never leaves it. Never embed that account's OAuth client secret or refresh token in any client bundle. The Worker is deployed by hand (`cd worker && npx wrangler deploy`), not by CI, so a change to the shared calendar rules needs a Worker deploy as well as the app's.
 
 ## Working conventions
 

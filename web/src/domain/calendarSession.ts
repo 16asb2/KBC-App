@@ -1,5 +1,7 @@
-import { isSupervisorEvent, stripRoleMarkers, type EventKind } from '@/domain/calendarEvent'
-import type { CalendarEvent, CalendarParticipant } from '@/services/calendar'
+// Relative `.ts` imports on purpose: the Worker imports this file too. See
+// domain/calendarTypes.ts.
+import { isSupervisorEvent, stripRoleMarkers, type EventKind } from './calendarEvent.ts'
+import type { CalendarEvent, CalendarParticipant } from './calendarTypes.ts'
 
 // Pure logic behind calendar sessions, ported from the helpers embedded in
 // mobile@1cdfada/services/calendarService.ts. Pulled out so the parts that are easy to
