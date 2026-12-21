@@ -18,8 +18,12 @@ All notable changes to KBC Scheduler are documented here.
 - **Waiver links open only if they are ordinary secure links.** A member could have stored one that ran code when an admin clicked it.
 - **Members can only sign themselves in.** The database accepted a sign-in book entry from any member about anyone, so someone bypassing the app could sign in or record a purchase under another name. A member's entry must now be about themselves, under their own name, dated today, and awaiting confirmation unless it records a purchase. Supervisors and admins can still sign anyone in.
 - **Boulder comments can only be posted as yourself.** The database accepted a comment under any name, and let members change the name on their own comments afterwards. A comment must now carry its author's own account and name, and can't be edited once posted. Members can still delete their own, and supervisors and admins can delete any.
+- **Members can change only their own like and grade vote on a boulder.** Someone bypassing the app could change everyone's, along with the boulder's tape colour, its number and who it was added by.
 - **CSV exports can't carry formulas.** Text that a spreadsheet would run is marked as text.
 - **The panel can't be embedded in another site,** where an admin could be tricked into clicking its buttons, and browsers now always check for its latest version.
+
+### Fixed
+- **Voting on a grade no longer erases other people's votes.** Voting saved the whole list as it was when the page loaded, so any vote cast since then was lost. Only your own vote is sent now, and likes work the same way.
 
 ## [Unreleased] — 2026-12-20, iPhone fixes
 

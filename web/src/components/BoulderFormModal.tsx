@@ -18,6 +18,7 @@ import {
   getBoulderPhoto,
   removeBoulder,
   setBoulderPhoto,
+  setGradeVote,
   updateBoulder,
   type Boulder,
 } from '@/services/boulders'
@@ -113,7 +114,7 @@ export function BoulderFormModal({
       } else if (voteUid) {
         const updated = { ...localGradeVotes }
         delete updated[voteUid]
-        await updateBoulder(b.id, { gradeVotes: updated })
+        await setGradeVote(b.id, voteUid, null)
         setLocalGradeVotes(updated)
       }
     } catch (e) {

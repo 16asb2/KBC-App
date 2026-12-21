@@ -1,10 +1,14 @@
 import {
+  arrayRemove,
+  arrayUnion,
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
   addDoc,
+  FieldPath,
   query,
   updateDoc,
   setDoc,
@@ -331,16 +335,44 @@ export async function removeBoulder(id: string): Promise<void> {
   )
 }
 
+/**
+ * Like or unlike a boulder.
+ *
+ * Only `uid` is sent, never the list. firestore.rules lets a member change their
+ * own like alone, and sending the list back would undo any that arrived since
+ * it was read.
+ */
 export async function toggleLike(id: string, uid: string, liked: boolean): Promise<void> {
-  const snap = await getDoc(doc(db, 'boulders', id))
-  const d = snap.exists() ? snap.data() : {}
-  const current: string[] = Array.isArray(d.likes) ? (d.likes as string[]) : []
-  const updated = liked ? current.filter((u) => u !== uid) : [...current.filter((u) => u !== uid), uid]
-  await updateDoc(doc(db, 'boulders', id), { likes: updated, updatedAt: new Date().toISOString() })
-  void logActivity({
-    action: liked ? 'Unliked a boulder' : 'Liked a boulder',
-    target: boulderLabel(d),
+  await updateDoc(doc(db, 'boulders', id), {
+    likes: liked ? arrayRemove(uid) : arrayUnion(uid),
+    updatedAt: new Date().toISOString(),
   })
+  void peekBoulder(id).then((b) =>
+    logActivity({ action: liked ? 'Unliked a boulder' : 'Liked a boulder', target: boulderLabel(b) }),
+  )
+}
+
+/**
+ * Cast one person's grade vote, or remove it with `null`.
+ *
+ * Writes that one vote, for the same reason as `toggleLike`: this used to save
+ * the whole map as the page had loaded it, erasing votes cast in between.
+ * Members can only pass their own uid; supervisors and admins can remove anyone's.
+ */
+export async function setGradeVote(id: string, voterUid: string, grade: number | null): Promise<void> {
+  const before = await peekBoulder(id)
+  await updateDoc(
+    doc(db, 'boulders', id),
+    new FieldPath('gradeVotes', voterUid),
+    grade ?? deleteField(),
+    'updatedAt',
+    new Date().toISOString(),
+  )
+  const votes = { ...(before?.gradeVotes as Record<string, number> | undefined) }
+  if (grade === null) delete votes[voterUid]
+  else votes[voterUid] = grade
+  const activity = describeBoulderUpdate(before, { gradeVotes: votes }, auth.currentUser?.uid ?? '')
+  if (activity) void logActivity({ ...activity, target: boulderLabel(before) })
 }
 
 /**
