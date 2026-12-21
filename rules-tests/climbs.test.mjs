@@ -1,0 +1,73 @@
+/**
+ * Security-rules tests for a member's own climbing records in ../firestore.rules:
+ * climb logs and their photos, saved locations, and personal problems.
+ *
+ *   npm run test:emulated          (needs Java — the Firestore emulator is a JVM app)
+ */
+
+import test from 'node:test'
+import { assertFails, assertSucceeds } from '@firebase/rules-unit-testing'
+import { deleteDoc, deleteField, doc, getDoc, setDoc, updateDoc } from 'firebase/firestore'
+import { createTestEnv } from './harness.mjs'
+
+const testEnv = await createTestEnv(import.meta.url)
+
+const asUser = (uid) =>
+  testEnv.authenticatedContext(uid, { email: `${uid}@example.com`, email_verified: true }).firestore()
+
+const RECORDS = {
+  'a climb at KBC': [['climbLogs', 'kbc1'], { uid: 'jane', locationId: 'kbc', name: 'Slab' }],
+  'a climb elsewhere': [['climbLogs', 'out1'], { uid: 'jane', locationId: 'l1', name: 'Crag' }],
+  'a climb photo': [['climbLogs', 'kbc1', 'media', 'main'], { uid: 'jane', photo: 'data:x' }],
+  'a location': [['climbLocations', 'l1'], { uid: 'jane', name: 'Crag' }],
+  'a personal problem': [['personalProblems', 'p1'], { uid: 'jane', name: 'Arete' }],
+}
+
+test.beforeEach(async () => {
+  await testEnv.clearFirestore()
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    for (const [path, data] of Object.values(RECORDS)) await setDoc(doc(ctx.firestore(), ...path), data)
+    await setDoc(doc(ctx.firestore(), 'users', 'adm'), { name: 'Adm', isAdmin: true })
+  })
+})
+test.after(async () => {
+  await testEnv.cleanup()
+})
+
+for (const [what, [path, data]] of Object.entries(RECORDS)) {
+  test(`${what}: its owner can create, edit and delete it`, async () => {
+    const ref = doc(asUser('jane'), ...path)
+    await assertSucceeds(updateDoc(ref, { note: 'edited' }))
+    // The app's edit form sends the owner along, and photos are saved whole.
+    await assertSucceeds(updateDoc(ref, { ...data, note: 'again' }))
+    await assertSucceeds(setDoc(ref, data))
+    await assertSucceeds(deleteDoc(ref))
+    await assertSucceeds(setDoc(ref, data))
+  })
+
+  test(`${what}: its owner cannot give it to someone else`, async () => {
+    const ref = doc(asUser('jane'), ...path)
+    await assertFails(updateDoc(ref, { uid: 'bob' }))
+    await assertFails(setDoc(ref, { ...data, uid: 'bob' }))
+    await assertFails(updateDoc(ref, { uid: deleteField() }))
+  })
+
+  test(`${what}: nobody else can change, take, remove or forge it`, async () => {
+    for (const uid of ['bob', 'adm']) {
+      const ref = doc(asUser(uid), ...path)
+      await assertFails(updateDoc(ref, { note: 'edited' }))
+      await assertFails(updateDoc(ref, { uid }))
+      await assertFails(deleteDoc(ref))
+    }
+    const forged = [...path.slice(0, -1), 'forged']
+    await assertFails(setDoc(doc(asUser('bob'), ...forged), data))
+  })
+}
+
+test('climbs at KBC are readable by members, the rest only by their owner', async () => {
+  const bob = asUser('bob')
+  await assertSucceeds(getDoc(doc(bob, 'climbLogs', 'kbc1')))
+  await assertFails(getDoc(doc(bob, 'climbLogs', 'out1')))
+  await assertFails(getDoc(doc(bob, 'climbLocations', 'l1')))
+  await assertFails(getDoc(doc(bob, 'personalProblems', 'p1')))
+})
