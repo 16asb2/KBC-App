@@ -15,6 +15,7 @@ import type { AccessPassId } from '@/types/member'
 import { auth, db } from '@/lib/firebase'
 import { describeLogEntry } from '@/domain/activityLog'
 import { logActivity } from '@/services/activityLog'
+import { currentName } from '@/services/currentName'
 
 // Same `logs/{id}` and `gymStatus/current` documents mobile@1cdfada/services/logbook.ts
 // reads and writes — see web/src/services/profiles.ts for the shared-schema note.
@@ -74,27 +75,8 @@ function makeId(timestamp: string): string {
   return `${base}-${Math.random().toString(36).slice(2, 7)}`
 }
 
-/**
- * The name to sign yourself in under, read fresh.
- *
- * firestore.rules refuses a member's entry unless the name matches their record
- * as it is now. The app holds the record from when it was opened, so a rename
- * since then would otherwise get the next sign-in refused.
- */
-async function currentName(entry: Omit<LogEntry, 'id'>): Promise<string> {
-  const user = auth.currentUser
-  if (!user || entry.userId !== user.uid) return entry.userName
-  try {
-    const snap = await getDoc(doc(db, 'users', user.uid))
-    const preferred = snap.data()?.preferredName as string | undefined
-    return preferred || user.displayName || user.email || entry.userName
-  } catch {
-    return entry.userName
-  }
-}
-
 export async function addLogEntry(input: Omit<LogEntry, 'id'>): Promise<void> {
-  const entry = { ...input, userName: await currentName(input) }
+  const entry = { ...input, userName: await currentName(input.userId, input.userName) }
   const id = makeId(entry.timestamp)
   await setDoc(doc(collection(db, LOGS), id), entry)
   void logActivity({

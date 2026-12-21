@@ -17,6 +17,7 @@ All notable changes to KBC Scheduler are documented here.
 - **A member's record can't tick its own Admin box.** The *Roles to review* note is stored where the member can write it, and it pre-ticked the role boxes when an admin opened them, so saving an unrelated edit could have made that member an admin. The boxes now only ever show the roles someone has, the note is shown as text, and granting a role asks for confirmation.
 - **Waiver links open only if they are ordinary secure links.** A member could have stored one that ran code when an admin clicked it.
 - **Members can only sign themselves in.** The database accepted a sign-in book entry from any member about anyone, so someone bypassing the app could sign in or record a purchase under another name. A member's entry must now be about themselves, under their own name, dated today, and awaiting confirmation unless it records a purchase. Supervisors and admins can still sign anyone in.
+- **Boulder comments can only be posted as yourself.** The database accepted a comment under any name, and let members change the name on their own comments afterwards. A comment must now carry its author's own account and name, and can't be edited once posted. Members can still delete their own, and supervisors and admins can delete any.
 - **CSV exports can't carry formulas.** Text that a spreadsheet would run is marked as text.
 - **The panel can't be embedded in another site,** where an admin could be tricked into clicking its buttons, and browsers now always check for its latest version.
 

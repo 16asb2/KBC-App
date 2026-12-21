@@ -51,6 +51,27 @@ service cloud.firestore {
       );
     }
 
+    // Whether `name` is one the caller goes by, on their record or their Google
+    // account. The sign-in book and boulder comments are read by name, so owning
+    // the uid on an entry is not enough to say it is honest.
+    function isCallersName(name) {
+      return name == request.auth.token.get('name', '') ||
+        name == request.auth.token.get('email', '') ||
+        (memberDocExists() && (
+          name == memberDoc().data.get('preferredName', '') ||
+          name == memberDoc().data.get('name', '')));
+    }
+
+    // Entries carry the phone's clock as an ISO string, which rules cannot
+    // compare with request.time directly. The day is close enough: it stops
+    // back-dated entries while forgiving a clock that is a few hours out.
+    function isDatedNow(ts) {
+      return ts is string &&
+        ts.matches('20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z') &&
+        timestamp.date(int(ts[0:4]), int(ts[5:7]), int(ts[8:10])) > request.time - duration.value(2, 'd') &&
+        timestamp.date(int(ts[0:4]), int(ts[5:7]), int(ts[8:10])) < request.time + duration.value(1, 'd');
+    }
+
     // The caller's address as userPrivate.emailKey stores it: lower-cased, and
     // only if Google has verified it. '' otherwise, which no stored key equals
     // — every rule below that matches on it also requires it be non-empty.
@@ -416,26 +437,6 @@ service cloud.firestore {
     // shapes HomePage.tsx produces: a sign-in awaiting confirmation, or the
     // record of a purchase. It used to be any signed-in user, any entry.
     match /logs/{logId} {
-      // The book is read by name, so owning the uid is not enough: the name
-      // must be one the member goes by, on their record or their account.
-      function isCallersName(name) {
-        return name == request.auth.token.get('name', '') ||
-          name == request.auth.token.get('email', '') ||
-          (memberDocExists() && (
-            name == memberDoc().data.get('preferredName', '') ||
-            name == memberDoc().data.get('name', '')));
-      }
-
-      // Entries carry the phone's clock as an ISO string, which rules cannot
-      // compare with request.time directly. The day is close enough: it stops
-      // back-dated visits while forgiving a clock that is a few hours out.
-      function isDatedNow(ts) {
-        return ts is string &&
-          ts.matches('20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z') &&
-          timestamp.date(int(ts[0:4]), int(ts[5:7]), int(ts[8:10])) > request.time - duration.value(2, 'd') &&
-          timestamp.date(int(ts[0:4]), int(ts[5:7]), int(ts[8:10])) < request.time + duration.value(1, 'd');
-      }
-
       function isOwnEntry() {
         let e = request.resource.data;
         return e.keys().hasAll(['timestamp', 'userId', 'userName', 'accessType']) &&
@@ -467,6 +468,16 @@ service cloud.firestore {
     // can create, delete, or change structural fields. Star ratings are NOT
     // here — they are private to their owner and live in userBoulderData/{uid}.
     match /boulders/{boulderId} {
+      function isOwnComment() {
+        let c = request.resource.data;
+        return c.keys().hasAll(['uid', 'name', 'text', 'createdAt']) &&
+          c.keys().hasOnly(['uid', 'name', 'text', 'createdAt']) &&
+          c.uid == request.auth.uid &&
+          c.name is string && c.name != '' && isCallersName(c.name) &&
+          c.text is string && c.text != '' && c.text.size() <= 5000 &&
+          isDatedNow(c.createdAt);
+      }
+
       allow read:           if isAuthenticated();
       allow create, delete: if isSupervisorOrAdmin();
       allow update:         if isSupervisorOrAdmin() ||
@@ -474,8 +485,12 @@ service cloud.firestore {
 
       match /comments/{commentId} {
         allow read:           if isAuthenticated();
-        allow create:         if isAuthenticated();
-        allow update, delete: if isAuthenticated() &&
+        // Everyone comments as themselves, supervisors and admins included.
+        allow create:         if isAuthenticated() && isOwnComment();
+        // Nothing in the app edits a comment. Allowing it would let a member
+        // put someone else's name on theirs afterwards.
+        allow update:         if false;
+        allow delete:         if isAuthenticated() &&
                                  (resource.data.uid == request.auth.uid ||
                                   isSupervisorOrAdmin());
       }
