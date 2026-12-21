@@ -59,7 +59,7 @@ export type PersonalClimb = {
   name: string
   establishedGrade: string
   personalGrade: string // grade label text (e.g. 'Purple', 'V5')
-  gradeVote: number | null // numeric 0–4 (KBC) or null; used for aggregate avg
+  gradeVote: number | null // numeric 0–4 (KBC) or null; the boulder's grade when logged, not a vote on it
   problemInternalId: string // links to Boulder.internalId or PersonalProblem.internalId; '' for free-form
   quality: number // 0 = no vote, 1–3
   effort: string | number // '' | legacy string | 0–100 continuous scale

@@ -25,6 +25,7 @@ All notable changes to KBC Scheduler are documented here.
 - **The panel can't be embedded in another site,** where an admin could be tricked into clicking its buttons, and browsers now always check for its latest version.
 
 ### Fixed
+- **The grade filter and sorting on the Boulders tab match the grade shown.** They ignored the votes cast on the boulder itself, so one shown as Pink might not come up under Pink, and one with only members' votes never came up at all.
 - **Voting on a grade no longer erases other people's votes.** Voting saved the whole list as it was when the page loaded, so any vote cast since then was lost. Only your own vote is sent now, and likes work the same way.
 
 ## [Unreleased] — 2026-12-20, iPhone fixes
