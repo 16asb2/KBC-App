@@ -15,6 +15,7 @@ import { describeBoulderUpdate } from '@/domain/activityLog'
 import { GRADE_BAND_COUNT, averageGradeIndex } from '@/domain/gradeVote'
 import { generateId } from '@/utils/id'
 import { logActivity } from '@/services/activityLog'
+import { currentName } from '@/services/currentName'
 import { deletePhoto, readPhoto, writePhoto } from '@/services/photoStore'
 
 // Same `boulders/{id}`, `boulders/{id}/comments/{id}`, `boulderSeasons/{id}`,
@@ -425,7 +426,8 @@ export async function getComments(boulderId: string): Promise<BoulderComment[]> 
   return snap.docs.map((d) => docToComment(d.id, d.data())).sort((a, b) => a.createdAt.localeCompare(b.createdAt))
 }
 
-export async function addComment(boulderId: string, data: Omit<BoulderComment, 'id'>): Promise<BoulderComment> {
+export async function addComment(boulderId: string, input: Omit<BoulderComment, 'id'>): Promise<BoulderComment> {
+  const data = { ...input, name: await currentName(input.uid, input.name) }
   const ref = await addDoc(collection(db, 'boulders', boulderId, 'comments'), data)
   void peekBoulder(boulderId).then((b) =>
     logActivity({ action: 'Commented on a boulder', target: boulderLabel(b), detail: data.text }),
