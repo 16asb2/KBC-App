@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Modal } from '@/components/Modal'
 import { KBC, tint } from '@/constants/theme'
+import { describeEventTimes } from '@/domain/activityLog'
 import { eventColor, eventKind, EVENT_KIND_LABEL, isAllDayEvent } from '@/domain/calendarEvent'
 import {
   canDeleteEvent,
@@ -10,6 +11,7 @@ import {
   type CalendarActor,
 } from '@/domain/calendarPermissions'
 import { participantsFor } from '@/domain/calendarSession'
+import { logActivity } from '@/services/activityLog'
 import {
   deleteEvent,
   leaveSession,
@@ -94,6 +96,11 @@ export function EventDetailModal({
     if (!window.confirm(`Delete "${event.summary ?? 'this event'}" from the calendar?`)) return
     void run(async () => {
       await deleteEvent(event, user)
+      void logActivity({
+        action: 'Deleted a calendar entry',
+        target: event.summary ?? 'untitled',
+        detail: describeEventTimes(event),
+      })
       onDeleted(event.id)
     })
   }
@@ -151,7 +158,16 @@ export function EventDetailModal({
         {sharedRoster && onIt && (
           <button
             type="button"
-            onClick={() => void run(() => leaveSession(event.id, user))}
+            onClick={() =>
+              void run(async () => {
+                await leaveSession(event.id, user)
+                void logActivity({
+                  action: 'Left a session',
+                  target: event.summary ?? 'untitled',
+                  detail: describeEventTimes(event),
+                })
+              })
+            }
             disabled={busy}
             className="w-full rounded-xl border p-3 text-center text-sm font-bold disabled:opacity-60"
             style={{ borderColor: KBC.pink, color: KBC.pink }}

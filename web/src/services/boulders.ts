@@ -10,9 +10,11 @@ import {
   setDoc,
   where,
 } from 'firebase/firestore'
-import { db } from '@/lib/firebase'
+import { auth, db } from '@/lib/firebase'
+import { describeBoulderUpdate } from '@/domain/activityLog'
 import { GRADE_BAND_COUNT, averageGradeIndex } from '@/domain/gradeVote'
 import { generateId } from '@/utils/id'
+import { logActivity } from '@/services/activityLog'
 import { deletePhoto, readPhoto, writePhoto } from '@/services/photoStore'
 
 // Same `boulders/{id}`, `boulders/{id}/comments/{id}`, `boulderSeasons/{id}`,
@@ -154,6 +156,7 @@ export async function getTapeColorPool(): Promise<string[]> {
 
 export async function saveTapeColorPool(colors: string[]): Promise<void> {
   await setDoc(doc(db, 'boulderConfig', 'main'), { tapeColors: colors }, { merge: true })
+  void logActivity({ action: 'Changed the tape colours', detail: colors.join(', ') })
 }
 
 // ─── Seasons ──────────────────────────────────────────────────────────────────
@@ -172,6 +175,7 @@ export async function getSeasons(): Promise<BoulderSeason[]> {
 export async function createSeason(name: string): Promise<BoulderSeason> {
   const data = { name, createdAt: new Date().toISOString() }
   const ref = await addDoc(collection(db, 'boulderSeasons'), data)
+  void logActivity({ action: 'Added a season', target: name })
   return docToSeason(ref.id, data)
 }
 
@@ -258,11 +262,31 @@ export async function createBoulder(
   }
   const ref = await addDoc(collection(db, 'boulders'), full)
   if (photo) await writePhoto('boulders', ref.id, photo)
+  void logActivity({ action: 'Added a boulder', target: boulderLabel(full) })
   return docToBoulder(ref.id, full)
 }
 
+/** "#12 Slab Happy" */
+function boulderLabel(b: Record<string, unknown> | null): string {
+  if (!b) return ''
+  return [b.number ? `#${b.number}` : '', b.name].filter(Boolean).join(' ')
+}
+
+/** The boulder as it stands, to name it in the activity log. Null if it can't be read. */
+async function peekBoulder(id: string): Promise<Record<string, unknown> | null> {
+  try {
+    const snap = await getDoc(doc(db, 'boulders', id))
+    return snap.exists() ? snap.data() : null
+  } catch {
+    return null
+  }
+}
+
 export async function updateBoulder(id: string, updates: Partial<Omit<Boulder, 'id'>>): Promise<void> {
+  const before = await peekBoulder(id)
   await updateDoc(doc(db, 'boulders', id), { ...updates, updatedAt: new Date().toISOString() })
+  const activity = describeBoulderUpdate(before, updates, auth.currentUser?.uid ?? '')
+  if (activity) void logActivity({ ...activity, target: boulderLabel(before) })
 }
 
 /** The boulder's full picture, fetched only when something is about to show it. */
@@ -281,6 +305,12 @@ export async function getBoulderPhoto(boulderId: string): Promise<string> {
 export async function setBoulderPhoto(boulderId: string, photo: string): Promise<void> {
   await writePhoto('boulders', boulderId, photo)
   await updateDoc(doc(db, 'boulders', boulderId), { hasPhoto: Boolean(photo) })
+  void peekBoulder(boulderId).then((b) =>
+    logActivity({
+      action: photo ? 'Changed a boulder photo' : 'Removed a boulder photo',
+      target: boulderLabel(b),
+    }),
+  )
 }
 
 /**
@@ -295,6 +325,9 @@ export async function removeBoulder(id: string): Promise<void> {
     updatedAt: new Date().toISOString(),
   })
   await deletePhoto('boulders', id)
+  void peekBoulder(id).then((b) =>
+    logActivity({ action: 'Removed a boulder', target: boulderLabel(b) }),
+  )
 }
 
 export async function toggleLike(id: string, uid: string, liked: boolean): Promise<void> {
@@ -303,6 +336,10 @@ export async function toggleLike(id: string, uid: string, liked: boolean): Promi
   const current: string[] = Array.isArray(d.likes) ? (d.likes as string[]) : []
   const updated = liked ? current.filter((u) => u !== uid) : [...current.filter((u) => u !== uid), uid]
   await updateDoc(doc(db, 'boulders', id), { likes: updated, updatedAt: new Date().toISOString() })
+  void logActivity({
+    action: liked ? 'Unliked a boulder' : 'Liked a boulder',
+    target: boulderLabel(d),
+  })
 }
 
 /**
@@ -357,6 +394,7 @@ export async function getUserBoulderData(uid: string): Promise<UserBoulderData> 
  */
 export async function saveBoulderProjects(uid: string, projectIds: string[]): Promise<void> {
   await setDoc(doc(db, 'userBoulderData', uid), { projectIds }, { merge: true })
+  void logActivity({ action: 'Changed their boulder projects' })
 }
 
 /** Replace this member's ratings map: key = Boulder.internalId, value = 1–3. */
@@ -365,6 +403,9 @@ export async function saveBoulderRatings(uid: string, ratings: Record<string, nu
   // internalId is generated, and a field path containing a '.' would address a
   // nested map instead of the key it looks like.
   await setDoc(doc(db, 'userBoulderData', uid), { ratings }, { merge: true })
+  // A rating is a private note to oneself, so which boulder and how many stars
+  // are left out.
+  void logActivity({ action: 'Changed a boulder rating', detail: 'private' })
 }
 
 // ─── Comments ─────────────────────────────────────────────────────────────────
@@ -386,9 +427,23 @@ export async function getComments(boulderId: string): Promise<BoulderComment[]> 
 
 export async function addComment(boulderId: string, data: Omit<BoulderComment, 'id'>): Promise<BoulderComment> {
   const ref = await addDoc(collection(db, 'boulders', boulderId, 'comments'), data)
+  void peekBoulder(boulderId).then((b) =>
+    logActivity({ action: 'Commented on a boulder', target: boulderLabel(b), detail: data.text }),
+  )
   return docToComment(ref.id, data)
 }
 
 export async function deleteComment(boulderId: string, commentId: string): Promise<void> {
-  await deleteDoc(doc(db, 'boulders', boulderId, 'comments', commentId))
+  const ref = doc(db, 'boulders', boulderId, 'comments', commentId)
+  const before = await getDoc(ref)
+    .then((s) => (s.exists() ? docToComment(s.id, s.data()) : null))
+    .catch(() => null)
+  await deleteDoc(ref)
+  void peekBoulder(boulderId).then((b) =>
+    logActivity({
+      action: 'Deleted a boulder comment',
+      target: boulderLabel(b),
+      detail: before ? `${before.name}: ${before.text}` : '',
+    }),
+  )
 }

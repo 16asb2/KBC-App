@@ -511,5 +511,39 @@ service cloud.firestore {
     match /userBoulderData/{uid} {
       allow read, write: if isAuthenticated() && request.auth.uid == uid;
     }
+
+    // ── activityLog/{id} ─────────────────────────────────────────────────────
+    // One row per change made in the member app or the admin panel, for the
+    // panel's Activity tab. Written by the client that made the change
+    // (web/src/services/activityLog.ts, admin-web/), so what these rules
+    // guarantee is that a row is honest about WHO and WHEN — the caller's own
+    // uid and address, and the server's clock — and that no row is ever altered
+    // or removed, by an admin included. They cannot guarantee that every change
+    // has a row: a client that bypassed the app could omit it.
+    //
+    // Admins only to read. It names addresses, and gathers in one place what
+    // every member did and when.
+    match /activityLog/{entryId} {
+      function isShortText(key, max) {
+        return request.resource.data[key] is string && request.resource.data[key].size() <= max;
+      }
+
+      allow read:           if isAdminUser();
+      allow create:         if isAuthenticated() &&
+                               request.resource.data.keys().hasAll(
+                                 ['at', 'uid', 'email', 'name', 'source', 'action', 'target', 'detail']) &&
+                               request.resource.data.keys().hasOnly(
+                                 ['at', 'uid', 'email', 'name', 'source', 'action', 'target', 'detail']) &&
+                               request.resource.data.at == request.time &&
+                               request.resource.data.uid == request.auth.uid &&
+                               request.resource.data.email == request.auth.token.get('email', '') &&
+                               request.resource.data.source in ['app', 'admin'] &&
+                               isShortText('name', 200) &&
+                               isShortText('action', 100) &&
+                               request.resource.data.action.size() > 0 &&
+                               isShortText('target', 300) &&
+                               isShortText('detail', 2000);
+      allow update, delete: if false;
+    }
   }
 }
