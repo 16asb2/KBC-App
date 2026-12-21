@@ -19,7 +19,7 @@ export default {
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: corsHeaders() });
     }
-    if (url.pathname !== '/calendar' && url.pathname !== '/getAdminCalendarToken') {
+    if (url.pathname !== '/calendar') {
       return json({ error: 'Not found' }, 404);
     }
     if (request.method !== 'POST') {
@@ -48,14 +48,9 @@ export default {
     try {
       const admin = await getAdminToken(env);
 
-      // TRANSITIONAL — remove once every open copy of web/ calls /calendar.
-      // This hands the admin Calendar token, which can write, to anyone signed
-      // in: exactly the hole /calendar exists to close. It is kept only so
-      // copies of the app loaded before the switch still show the schedule
-      // until they update. See DESIGN.md.
-      if (url.pathname === '/getAdminCalendarToken') {
-        return json({ access_token: admin.accessToken, expires_in: admin.expiresIn });
-      }
+      // The admin token never leaves the Worker. There used to be a
+      // /getAdminCalendarToken route that handed it to anyone signed in —
+      // and it can write — so it was removed once the app stopped calling it.
 
       let body: { op?: unknown } & Record<string, unknown>;
       try {
