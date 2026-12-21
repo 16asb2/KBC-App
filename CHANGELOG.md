@@ -4,10 +4,34 @@ All notable changes to KBC Scheduler are documented here.
 
 ---
 
-## [Unreleased] — 2026-12-20, calendar changes checked by the server
+## [Unreleased] — 2026-12-21, calendar changes checked by the server
 
 ### Security
 - **Members can no longer edit the calendar behind the app's back.** To show the schedule, the app used to fetch a Google Calendar key that could also write, and every signed-in member got one. The rules on who may change what were checked by the app alone, so a member who copied the key out of their browser could edit or delete anything on the calendar. Now the key never leaves the Worker: the app asks it for each change, and the Worker checks the member's role from their record and applies the same rules before making it. The old way of getting a key stays on briefly, so copies of the app opened before this update keep working, and is then removed.
+
+## [Unreleased] — 2026-12-21, admin panel
+
+### Added
+- **Activity tab in the admin panel.** A table of every change made in the member app and in the panel: when, who, what, to whom, and the details. It covers sign-ins, purchases, punches and passes, calendar entries, member records, waivers, boulders, and climb logs. It can be searched, filtered by date and exported to CSV. Only admins can read it, and nobody can edit or delete an entry. Private details such as phone numbers are named, never quoted, and climbs outside KBC and boulder ratings are recorded without saying which. It starts empty: changes made before this aren't in it.
+
+### Changed
+- **The admin panel is for admins only.** Supervisors could sign in to it too. Now only admins and the KBC master account can.
+
+### Security
+- **Text written by members can no longer run code in the admin panel.** Names, notes and other stored text were put on the page as they were, so a member could save a name containing a script and have it run as whichever admin opened the Sign-In Book, Purchases or an import preview. Every value is now shown as plain text, on every screen, and a test feeds hostile text to each one.
+- **A member's record can't tick its own Admin box.** The *Roles to review* note is stored where the member can write it, and it pre-ticked the role boxes when an admin opened them, so saving an unrelated edit could have made that member an admin. The boxes now only ever show the roles someone has, the note is shown as text, and granting a role asks for confirmation.
+- **Waiver links open only if they are ordinary secure links.** A member could have stored one that ran code when an admin clicked it.
+- **Members can only sign themselves in.** The database accepted a sign-in book entry from any member about anyone, so someone bypassing the app could sign in or record a purchase under another name. A member's entry must now be about themselves, under their own name, dated today, and awaiting confirmation unless it records a purchase. Supervisors and admins can still sign anyone in.
+- **Boulder comments can only be posted as yourself.** The database accepted a comment under any name, and let members change the name on their own comments afterwards. A comment must now carry its author's own account and name, and can't be edited once posted. Members can still delete their own, and supervisors and admins can delete any.
+- **Members can change only their own like and grade vote on a boulder.** Someone bypassing the app could change everyone's, along with the boulder's tape colour, its number and who it was added by.
+- **A logged climb can't be moved to someone else's account.** A member bypassing the app could change who one of their own climbs belonged to, so it counted as another member's. The same is now refused for climb photos, saved climbing locations and personal problems.
+- **A grade vote saved with a climb must be on the scale.** A member bypassing the app could record an impossible one, enough to decide alone where the boulder lands in the Boulders tab's grade filter and sorting.
+- **CSV exports can't carry formulas.** Text that a spreadsheet would run is marked as text.
+- **The panel can't be embedded in another site,** where an admin could be tricked into clicking its buttons, and browsers now always check for its latest version.
+
+### Fixed
+- **The grade filter and sorting on the Boulders tab match the grade shown.** They ignored the votes cast on the boulder itself, so one shown as Pink might not come up under Pink, and one with only members' votes never came up at all.
+- **Voting on a grade no longer erases other people's votes.** Voting saved the whole list as it was when the page loaded, so any vote cast since then was lost. Only your own vote is sent now, and likes work the same way.
 
 ## [Unreleased] — 2026-12-20, iPhone fixes
 

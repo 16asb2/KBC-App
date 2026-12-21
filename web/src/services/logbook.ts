@@ -12,7 +12,10 @@ import {
   where,
 } from 'firebase/firestore'
 import type { AccessPassId } from '@/types/member'
-import { db } from '@/lib/firebase'
+import { auth, db } from '@/lib/firebase'
+import { describeLogEntry } from '@/domain/activityLog'
+import { logActivity } from '@/services/activityLog'
+import { currentName } from '@/services/currentName'
 
 // Same `logs/{id}` and `gymStatus/current` documents mobile@1cdfada/services/logbook.ts
 // reads and writes — see web/src/services/profiles.ts for the shared-schema note.
@@ -72,9 +75,29 @@ function makeId(timestamp: string): string {
   return `${base}-${Math.random().toString(36).slice(2, 7)}`
 }
 
-export async function addLogEntry(entry: Omit<LogEntry, 'id'>): Promise<void> {
+export async function addLogEntry(input: Omit<LogEntry, 'id'>): Promise<void> {
+  const entry = { ...input, userName: await currentName(input.userId, input.userName) }
   const id = makeId(entry.timestamp)
   await setDoc(doc(collection(db, LOGS), id), entry)
+  void logActivity({
+    ...describeLogEntry(entry, auth.currentUser?.uid ?? ''),
+    target: entry.userName,
+  })
+}
+
+/** The entry as it stands, to name it in the activity log. Null if it can't be read. */
+async function peekEntry(id: string): Promise<LogEntry | null> {
+  try {
+    const snap = await getDoc(doc(db, LOGS, id))
+    return snap.exists() ? { id, ...(snap.data() as Omit<LogEntry, 'id'>) } : null
+  } catch {
+    return null
+  }
+}
+
+/** "Punch Pass (4 left) · 2026-12-20" */
+function entryLabel(e: LogEntry | null): string {
+  return e ? `${e.accessType} · ${new Date(e.timestamp).toLocaleDateString('en-CA')}` : ''
 }
 
 // ─── Reading the sign-in book ────────────────────────────────────────────────
@@ -166,6 +189,9 @@ export async function verifyLogEntry(id: string, verifiedBy: string): Promise<vo
     verifiedBy,
     verifiedAt: new Date().toISOString(),
   })
+  void peekEntry(id).then((e) =>
+    logActivity({ action: 'Confirmed a sign-in', target: e?.userName, detail: entryLabel(e) }),
+  )
 }
 
 /** Amend the access type or notes on an existing entry, recording who did it. */
@@ -174,15 +200,36 @@ export async function updateLogEntry(
   updates: Partial<Pick<LogEntry, 'accessType' | 'notes'>>,
   byEmail: string,
 ): Promise<void> {
+  const before = await peekEntry(id)
   await updateDoc(doc(db, LOGS, id), {
     ...updates,
     amendedBy: byEmail,
     amendedAt: new Date().toISOString(),
   })
+  void logActivity({
+    action: 'Edited a sign-in book entry',
+    target: before?.userName,
+    detail: [
+      entryLabel(before),
+      updates.accessType && updates.accessType !== before?.accessType
+        ? `now ${updates.accessType}`
+        : '',
+      updates.notes && updates.notes !== before?.notes ? `notes: ${updates.notes}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · '),
+  })
 }
 
 export async function deleteLogEntry(id: string): Promise<void> {
+  const before = await peekEntry(id)
   await deleteDoc(doc(db, LOGS, id))
+  void logActivity({
+    action:
+      before?.status === 'pending' ? 'Denied or removed a sign-in' : 'Deleted a sign-in book entry',
+    target: before?.userName,
+    detail: entryLabel(before),
+  })
 }
 
 // ─── Gym Open Status ─────────────────────────────────────────────────────────

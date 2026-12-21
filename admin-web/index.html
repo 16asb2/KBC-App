@@ -273,6 +273,7 @@
     <button class="nav-btn"        onclick="showSection('purchases',this)">🧾 Purchases</button>
     <button class="nav-btn"        onclick="showSection('members',this)">👥 Members</button>
     <button class="nav-btn"        onclick="showSection('climbs',this)">🧗 KBC Climbs</button>
+    <button class="nav-btn"        onclick="showSection('activity',this)">🕘 Activity</button>
   </nav>
 
   <main>
@@ -614,6 +615,28 @@
       </div>
     </div>
 
+    <!-- ACTIVITY -->
+    <div class="section" id="section-activity">
+      <div class="card">
+        <div class="card-title"><span>Activity</span></div>
+        <p style="font-size:13px;color:var(--muted);margin:-8px 0 14px">Every change made in the member app and in this panel, newest first. Entries can't be edited or deleted.</p>
+        <div class="controls">
+          <input type="text" id="act-search" placeholder="Search person, action or detail…" oninput="renderActivity()" style="min-width:240px">
+          <label>From <input type="date" id="act-from" onchange="loadActivity()"></label>
+          <label>To <input type="date" id="act-to" onchange="loadActivity()"></label>
+          <select id="act-source" onchange="renderActivity()">
+            <option value="all">App and panel</option>
+            <option value="app">Member app</option>
+            <option value="admin">Admin panel</option>
+          </select>
+          <button class="btn btn-outline" onclick="loadActivity()">↻ Refresh</button>
+          <button class="btn btn-outline" id="btn-act-csv" onclick="exportActivityCSV()" disabled>⬇ CSV</button>
+        </div>
+        <div id="act-table" class="table-wrap"></div>
+        <div id="act-more" style="margin-top:14px;text-align:center"></div>
+      </div>
+    </div>
+
 
   </main>
 </div>
@@ -686,6 +709,7 @@
         <label><input type="checkbox" id="edit-sup"> Supervisor</label>
         <label><input type="checkbox" id="edit-adm"> Admin</label>
       </div>
+      <div id="edit-role-note" style="display:none;font-size:12px;color:#e08600;margin-top:8px"></div>
     </div>
 
     <div class="modal-section">
@@ -711,7 +735,7 @@
       </div>
       <div id="edit-waiver-note" style="font-size:12px;color:var(--muted);margin-top:8px"></div>
       <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-        <a id="edit-waiver-pdf-link" href="#" target="_blank" class="btn btn-outline btn-sm" style="display:none">👁 View scanned PDF</a>
+        <a id="edit-waiver-pdf-link" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm" style="display:none">👁 View scanned PDF</a>
       </div>
       <div style="font-size:11px;color:var(--muted);margin-top:8px">Leaving the date empty removes the waiver from the record — the member is then asked to sign again the next time they open the app.</div>
     </div>
@@ -1210,13 +1234,13 @@ async function findRecordByEmail(email) {
  * whose stored address must match the token's, so this can carry privileges
  * across but never mint them.
  *
- * Only a record already carrying a staff flag is joined. A member who wanders
+ * Only a record already marked as an admin is joined. A member who wanders
  * onto the admin URL is turned away without their profile being touched —
  * onboarding is the member app's job, not this panel's.
  */
 async function claimStaffRecord(user) {
   const record = await findRecordByEmail(user.email);
-  if (!record || (!record.isAdmin && !record.isSupervisor)) return null;
+  if (!record || !record.isAdmin) return null;
 
   const oldUid = record.uid;
   const stored = Object.assign({}, record); delete stored.uid;
@@ -1249,6 +1273,7 @@ async function claimStaffRecord(user) {
 
   await db.collection('users').doc(user.uid).set(linked);
   await privateRef(user.uid).set(Object.assign(priv, { updatedAt: now }));
+  logActivity('Joined their account to an existing record', linked.legalName||linked.name, 'matched by email');
 
   // The original is now a copy of what was just written, and removing it is
   // part of the join rather than tidying afterwards: left standing it is a
@@ -1273,7 +1298,7 @@ async function claimStaffRecord(user) {
 
 function deny(detail) {
   document.getElementById('denied-detail').textContent = detail ||
-    'Your account does not have admin or supervisor privileges. If KBC staff have just granted them, sign out and sign in again. ' +
+    'This panel is for KBC admins only. Supervisors do their desk work in the member app. If you have just been made an admin, sign out and sign in again. ' +
     'If the gym holds your record under a different email address, sign into the member app with this account first to join the two.';
   show('denied-screen');
 }
@@ -1294,11 +1319,12 @@ auth.onAuthStateChanged(async (user) => {
     return;
   }
   const isSuperAdmin = user.email === SUPER_ADMIN_EMAIL;
-  if (!isSuperAdmin && (!profile || (!profile.isAdmin && !profile.isSupervisor))) { deny(); return; }
-  // Admins see members' private details; supervisors get the panel without
-  // them, because the rules refuse a supervisor any read of userPrivate.
-  currentUser = { uid: user.uid, email: user.email, displayName: user.displayName,
-                  isAdmin: isSuperAdmin || !!(profile && profile.isAdmin) };
+  // Admins and the master account, nobody else. Supervisors used to be let in
+  // too, with members' private details left blank; everything they do at the
+  // desk is in the member app. This keeps the screen shut — what actually
+  // guards the data is firestore.rules, which reads the same isAdmin flag.
+  if (!isSuperAdmin && !(profile && profile.isAdmin === true)) { deny(); return; }
+  currentUser = { uid: user.uid, email: user.email, displayName: user.displayName, isAdmin: true };
   document.getElementById('header-user').textContent = user.displayName || user.email;
   show('app-screen');
   setDefaultDates();
@@ -1595,6 +1621,7 @@ function showSection(name, btn) {
   if (name === 'climbs') { if (!seasonList.length) loadSeasons(); loadBoulders(); }
   else if (name === 'members') loadMembers();
   else if (name === 'purchases') loadReceipts();
+  else if (name === 'activity') loadActivity();
 }
 /**
  * What a member's access pass is called — read straight off the profile rather
@@ -1620,7 +1647,7 @@ function accessPassCell(m, i) {
             : !isConfirmed(m) ? 'badge-orange'
             : isDatedPass(pass) ? 'badge-green' : 'badge-blue';
   const isPending = pass!=='none' && !isConfirmed(m);
-  const badge=`<span class="badge ${cls}">${accessPassName(m)}${isPending?' · pending':''}</span>`;
+  const badge=`<span class="badge ${cls}">${escHtml(accessPassName(m))}${isPending?' · pending':''}</span>`;
   if(!isPending || i===undefined) return badge;
   // stopPropagation: the row opens the member, and settling a pass should not
   // also open them.
@@ -1637,6 +1664,7 @@ async function confirmPass(i) {
       membershipConfirmed:true, pendingMembership:null, pendingPunches:null,
       amendedBy:currentUser.email, amendedAt:new Date().toISOString(),
     });
+    logActivity('Confirmed a pass', m.legalName||m.name, accessPassName(m));
     toast(`${m.legalName||m.name||'Member'} — pass confirmed`);
     loadMembers();
   } catch(e) { toast('Error: '+e.message,true); }
@@ -1656,6 +1684,7 @@ async function denyPass(i) {
       membershipStart:null, membershipExpiry:null,
       amendedBy:currentUser.email, amendedAt:new Date().toISOString(),
     });
+    logActivity('Denied a pass', name, accessPassName(m));
     toast(`${name} — pass denied`);
     loadMembers();
   } catch(e) { toast('Error: '+e.message,true); }
@@ -1666,7 +1695,32 @@ function accessPassText(m) {
 }
 function dlBlob(blob, filename) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = filename; a.click(); URL.revokeObjectURL(a.href); }
 function setLoading(id) { document.getElementById(id).innerHTML = '<div class="loading"><span class="spinner"></span>Loading…</div>'; }
-function toCSV(rows) { return rows.map(r => r.map(v => `"${String(v??'').replace(/"/g,'""')}"`).join(',')).join('\n'); }
+/**
+ * Any value from Firestore or an imported file, made safe to put in HTML.
+ *
+ * Members write much of what this panel shows — their names, sign-in notes,
+ * waivers — and a name of `<img onerror=…>` put into innerHTML as it stands
+ * runs as an admin, who can read and change everything. So EVERY such value
+ * goes through here, in text and in attributes alike, however harmless the
+ * field looks: the database does not hold a field to what the app would write.
+ * web/src/domain/adminPanelEscaping.test.ts feeds hostile data to each screen.
+ */
+function escHtml(v) { return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+/** A stored link, or '' unless it is plain https — `javascript:…` in an href runs on click. */
+function safeUrl(v) {
+  try { const u=new URL(String(v||'')); return u.protocol==='https:' ? u.href : ''; } catch { return ''; }
+}
+/**
+ * One CSV cell. A leading = + - @ makes a spreadsheet run the cell as a
+ * formula, so member-written text starting that way is marked as text with an
+ * apostrophe. A plain number or phone ("-5", "+1 613 555 0100") is left alone.
+ */
+function csvCell(v) {
+  let t=String(v??'');
+  if(/^[=@\t\r]/.test(t) || /^[+-](?![\d\s().-]*$)/.test(t)) t="'"+t;
+  return `"${t.replace(/"/g,'""')}"`;
+}
+function toCSV(rows) { return rows.map(r => r.map(csvCell).join(',')).join('\n'); }
 /**
  * The colour band a position on the grade bar falls in.
  *
@@ -1693,6 +1747,100 @@ function gradeChip(idx) { if (idx==null||idx<0||idx>4) return '<span style="colo
 function makeLogId(ts) { return ts.replace(/[:.]/g,'-').slice(0,23)+'-'+Math.random().toString(36).slice(2,7); }
 function makeBoulderId() { return Date.now().toString(36)+Math.random().toString(36).slice(2,6); }
 
+// ── ACTIVITY LOG ──────────────────────────────────────────────────────────────
+/**
+ * Note a change in the activity log. Call it after the write it describes has
+ * succeeded; every function here that writes data does. Never throws — the
+ * change is already made, and failing to note it must not report it as failed.
+ * The member app's twin is web/src/services/activityLog.ts.
+ *
+ * Private details are named, never quoted: the log is kept for good.
+ */
+async function logActivity(action, target, detail) {
+  const u=auth.currentUser;
+  if(!u) return;
+  try {
+    await db.collection('activityLog').add({
+      at: firebase.firestore.FieldValue.serverTimestamp(),
+      uid: u.uid, email: u.email||'', name: String(u.displayName||'').slice(0,200), source:'admin',
+      action: String(action).slice(0,100), target: String(target||'').slice(0,300), detail: String(detail||'').slice(0,2000),
+    });
+  } catch(e) { console.warn('[Activity] Could not log:', action, e); }
+}
+/** What saving a member changed. Mirrors describeProfileUpdate() in the member
+ *  app's domain/activityLog.ts: old and new for roles, passes and names; for
+ *  private details, only which one. */
+function describeMemberEdit(before, updates) {
+  const quoted={ legalName:'legal name', preferredName:'preferred name', isAdmin:'admin', isSupervisor:'supervisor',
+    membershipAccessPass:'pass', membershipConfirmed:'pass confirmed', membershipStart:'starts', membershipExpiry:'expires', punchPassRemaining:'punches' };
+  const named={ phone:'phone', emergencyContact:'emergency contact', waiverLiability:'waiver' };
+  // A role never set and a role set to "no" are the same thing; dates compare by
+  // day, the way the form holds them, or every save would appear to move them.
+  const blank=v=>v===undefined||v===null||v===''||v===false;
+  const show=v=>v===true?'yes':v===false?'no':blank(v)?'none':/^\d{4}-\d{2}-\d{2}T/.test(v)?v.slice(0,10):String(v);
+  const waiver=v=>{ try { const w=JSON.parse(v||'null'); return w?`${String(w.signedAt||'').slice(0,10)}|${w.signedBy||''}`:''; } catch { return String(v); } };
+  const same=(k,a,b)=>(blank(a)&&blank(b)) || (k==='waiverLiability' ? waiver(a)===waiver(b) : show(a)===show(b));
+  return Object.keys(updates).filter(k=>(quoted[k]||named[k])&&!same(k,before[k],updates[k]))
+    .map(k=>named[k]||`${quoted[k]}: ${show(before[k])} → ${show(updates[k])}`).join(' · ');
+}
+
+const ACTIVITY_PAGE=200;
+let activityRows=[], activityLast=null, activityMore=false, activityLoad=0;
+
+async function loadActivity(older=false) {
+  // Changing a date while a page is loading must not let the slower, older
+  // answer land on top of the newer one.
+  const load=++activityLoad;
+  if(!older){ activityRows=[]; activityLast=null; setLoading('act-table'); document.getElementById('act-more').innerHTML=''; }
+  const from=document.getElementById('act-from').value, to=document.getElementById('act-to').value;
+  try {
+    let q=db.collection('activityLog').orderBy('at','desc');
+    if(from) q=q.where('at','>=',new Date(from+'T00:00:00'));
+    if(to)   q=q.where('at','<=',new Date(to+'T23:59:59.999'));
+    if(older && activityLast) q=q.startAfter(activityLast);
+    const snap=await q.limit(ACTIVITY_PAGE).get();
+    if(load!==activityLoad) return;
+    activityRows=activityRows.concat(snap.docs.map(d=>{ const r=d.data(); return Object.assign({}, r, { at:r.at?r.at.toDate().toISOString():'' }); }));
+    activityLast=snap.docs[snap.docs.length-1]||activityLast;
+    activityMore=snap.docs.length===ACTIVITY_PAGE;
+    renderActivity();
+  } catch(e) {
+    if(load!==activityLoad) return;
+    if(older) toast('Error: '+e.message,true);
+    else document.getElementById('act-table').innerHTML=`<p style="color:red;padding:16px">Error: ${escHtml(e.message)}</p>`;
+  }
+}
+function visibleActivity() {
+  const words=document.getElementById('act-search').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const source=document.getElementById('act-source').value;
+  return activityRows.filter(r=>{
+    if(source!=='all' && r.source!==source) return false;
+    const hay=[r.name,r.email,r.action,r.target,r.detail].join(' ').toLowerCase();
+    return words.every(w=>hay.includes(w));
+  });
+}
+function renderActivity() {
+  const rows=visibleActivity();
+  document.getElementById('btn-act-csv').disabled=!rows.length;
+  document.getElementById('act-table').innerHTML=!rows.length
+    ? `<p style="padding:16px;color:var(--muted)">${activityRows.length?'Nothing loaded matches that search.':'No activity recorded for these dates.'}</p>`
+    : `<table><thead><tr><th>When</th><th>Who</th><th>Where</th><th>What</th><th>To</th><th>Details</th></tr></thead><tbody>${rows.map(r=>`<tr>
+        <td style="white-space:nowrap;font-size:12px">${fmt(r.at)}</td>
+        <td><strong>${escHtml(r.name||r.email)}</strong>${r.name?`<div style="font-size:11px;color:var(--muted)">${escHtml(r.email)}</div>`:''}</td>
+        <td style="font-size:12px">${r.source==='admin'?'Admin panel':'App'}</td>
+        <td>${escHtml(r.action)}</td>
+        <td>${escHtml(r.target)||'—'}</td>
+        <td style="font-size:12px;color:var(--muted)">${escHtml(r.detail)}</td>
+      </tr>`).join('')}</tbody></table>`;
+  // The search only looks through what has been loaded, so say how much that is.
+  document.getElementById('act-more').innerHTML=!activityRows.length ? '' :
+    `<span style="font-size:12px;color:var(--muted);margin-right:10px">${rows.length} shown of ${activityRows.length} loaded</span>`+
+    (activityMore?'<button class="btn btn-outline btn-sm" onclick="loadActivity(true)">Load older</button>':'');
+}
+function exportActivityCSV() {
+  dlBlob(new Blob([toCSV([['When','Name','Email','Where','What','To','Details'],...visibleActivity().map(r=>[fmt(r.at),r.name,r.email,r.source==='admin'?'Admin panel':'App',r.action,r.target,r.detail])])],{type:'text/csv'}),`KBC_Activity_${today()}.csv`);
+}
+
 // ── SIGN-IN BOOK ──────────────────────────────────────────────────────────────
 function toggleLogAddForm() {
   const f = document.getElementById('log-add-form');
@@ -1716,6 +1864,7 @@ async function submitLogEntry() {
       userName: name, userId: '', timestamp, accessType: access,
       ...(notes && { notes }), amendedBy: currentUser.email, amendedAt: new Date().toISOString(),
     });
+    logActivity('Added a sign-in book entry', name, [access,fmt(timestamp),notes].filter(Boolean).join(' · '));
     toast('Entry added');
     toggleLogAddForm();
     loadLogbook();
@@ -1725,7 +1874,7 @@ async function submitLogEntry() {
 async function deleteLogEntry(i) {
   const e = logEntries[i];
   if (!confirm(`Delete sign-in entry for "${e.userName}" on ${fmt(e.timestamp)}?`)) return;
-  try { await db.collection('logs').doc(e.id).delete(); toast('Entry deleted'); logEntries.splice(i,1); loadLogbook(); }
+  try { await db.collection('logs').doc(e.id).delete(); logActivity('Deleted a sign-in book entry', e.userName, [e.accessType,fmt(e.timestamp)].join(' · ')); toast('Entry deleted'); logEntries.splice(i,1); loadLogbook(); }
   catch(e) { toast('Error: '+e.message, true); }
 }
 
@@ -1745,7 +1894,7 @@ async function loadLogbook() {
     const st = document.getElementById('log-stats'); st.style.display='flex';
     st.innerHTML=`<div class="stat-card"><div class="stat-num">${logEntries.length}</div><div class="stat-label">Entries</div></div><div class="stat-card"><div class="stat-num">${uniq}</div><div class="stat-label">Unique Members</div></div>`;
     document.getElementById('btn-log-csv').disabled=false;
-  } catch(e) { document.getElementById('log-table').innerHTML=`<p style="color:red;padding:16px">Error: ${e.message}</p>`; }
+  } catch(e) { document.getElementById('log-table').innerHTML=`<p style="color:red;padding:16px">Error: ${escHtml(e.message)}</p>`; }
 }
 function renderLogTable() {
   applySort(logEntries,'log');
@@ -1759,10 +1908,10 @@ function renderLogTable() {
     <th>Notes</th><th>Amended</th><th></th>
   </tr></thead><tbody>${logEntries.map((e,i)=>`<tr>
     <td style="white-space:nowrap">${fmt(e.timestamp)}</td>
-    <td><strong>${e.userName||'—'}</strong></td>
-    <td>${e.accessType||'—'}</td>
-    <td style="font-size:11px;color:var(--muted);max-width:180px">${e.notes||''}</td>
-    <td style="font-size:11px;color:var(--muted)">${e.amendedBy&&e.amendedBy!==currentUser?.email?e.amendedBy+'<br>'+fmtDate(e.amendedAt):''}</td>
+    <td><strong>${escHtml(e.userName)||'—'}</strong></td>
+    <td>${escHtml(e.accessType)||'—'}</td>
+    <td style="font-size:11px;color:var(--muted);max-width:180px">${escHtml(e.notes)}</td>
+    <td style="font-size:11px;color:var(--muted)">${e.amendedBy&&e.amendedBy!==currentUser?.email?escHtml(e.amendedBy)+'<br>'+fmtDate(e.amendedAt):''}</td>
     <td><button class="btn btn-danger btn-sm" onclick="deleteLogEntry(${i})">Delete</button></td>
   </tr>`).join('')}</tbody></table>`;
 }
@@ -2062,10 +2211,10 @@ function previewImport() {
     '<table><thead><tr><th>Row</th><th>Legal Name</th><th>Email</th><th>Action</th><th>Detail</th></tr></thead><tbody>'+
     importRows.map(r=>'<tr>'+
       '<td style="color:var(--muted);font-size:12px">'+r.line+'</td>'+
-      '<td style="font-size:12px">'+(r.provided.legalName||(r.existing&&r.existing.legalName)||'<span style="color:#c0392b">—</span>')+'</td>'+
-      '<td style="font-size:12px">'+(r.email||'<span style="color:#c0392b">—</span>')+'</td>'+
+      '<td style="font-size:12px">'+(escHtml(r.provided.legalName||(r.existing&&r.existing.legalName))||'<span style="color:#c0392b">—</span>')+'</td>'+
+      '<td style="font-size:12px">'+(escHtml(r.email)||'<span style="color:#c0392b">—</span>')+'</td>'+
       '<td>'+verdictChip(r)+'</td>'+
-      '<td style="font-size:11px;color:var(--muted)">'+detail(r)+(r.notes.length?' <span style="color:#c0392b">('+r.notes.join('; ')+')</span>':'')+'</td>'+
+      '<td style="font-size:11px;color:var(--muted)">'+escHtml(detail(r))+(r.notes.length?' <span style="color:#c0392b">('+escHtml(r.notes.join('; '))+')</span>':'')+'</td>'+
     '</tr>').join('')+
     '</tbody></table></div>';
 
@@ -2175,6 +2324,7 @@ async function runImport() {
     const parts=[];
     if(created) parts.push('Imported '+created+' member'+(created===1?'':'s'));
     if(updated) parts.push('updated '+updated);
+    logActivity('Imported members from a file', '', parts.join(' · '));
     toast(parts.join(' · ')+(flagged?' — '+flagged+' flagged as incomplete':''));
     document.getElementById('import-text').value='';
     document.getElementById('import-file').value='';
@@ -2245,6 +2395,7 @@ async function addMember() {
     // details — which the app asks them for — rather than details for nobody.
     await ref.set(main);
     await privateRef(ref.id).set(Object.assign(priv, { updatedAt: new Date().toISOString() }));
+    logActivity('Added a member', legal, describeMemberEdit({}, main));
     toast(`${legal} added!`);
     toggleAddForm();
     loadMembers();
@@ -2276,7 +2427,7 @@ async function loadMembers() {
     });
     const st=document.getElementById('mem-stats'); st.style.display='flex';
     st.innerHTML=`<div class="stat-card"><div class="stat-num">${memberList.length}</div><div class="stat-label">Total</div></div><div class="stat-card"><div class="stat-num" style="color:var(--green)">${counts.member}</div><div class="stat-label">On a membership</div></div><div class="stat-card"><div class="stat-num" style="color:var(--orange)">${counts.pending}</div><div class="stat-label">Awaiting confirmation</div></div><div class="stat-card"><div class="stat-num" style="color:var(--cyan)">${counts.punch}</div><div class="stat-label">Punch pass</div></div><div class="stat-card"><div class="stat-num" style="color:var(--muted)">${counts.none}</div><div class="stat-label">No pass</div></div><div class="stat-card"><div class="stat-num" style="color:var(--cyan)">${memberList.filter(m=>!!(m.waiverLiability||m.waiverPdfUrl)).length}</div><div class="stat-label">Waivers</div></div><div class="stat-card"><div class="stat-num" style="color:var(--orange)">${memberList.filter(m=>memberGaps(m).length>0).length}</div><div class="stat-label">Incomplete</div></div>`;
-  } catch(e) { document.getElementById('mem-table').innerHTML=`<p style="color:red;padding:16px">Error: ${e.message}</p>`; }
+  } catch(e) { document.getElementById('mem-table').innerHTML=`<p style="color:red;padding:16px">Error: ${escHtml(e.message)}</p>`; }
 }
 /**
  * What a member record is still missing, by the same rule the app applies in
@@ -2389,7 +2540,7 @@ function renderMembersTable() {
   const th=(col,label,extra='',cls='')=>`<th class="${cls}" onclick="clickSort('members','${col}')" style="cursor:pointer;user-select:none;${extra}">${label}${sortIcon('members',col)}</th>`;
   const dim='style="font-size:12px;color:var(--muted)"';
   const dash='<span style="color:var(--muted)">—</span>';
-  const txt=v=>v?String(v).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])):'—';
+  const txt=v=>v?escHtml(v):'—';
   // Order matters more than it looks on a table this wide. The three that used
   // to sit at the far right — the two role flags and when the record last
   // changed — are the ones you scan down a page for, and they were the ones you
@@ -2421,7 +2572,7 @@ function renderMembersTable() {
     const ec=emergency(m), w=waiverOf(m), gaps=memberGaps(m), changed=lastChangedAt(m), by=lastChangedBy(m);
     return `<tr class="row-link" onclick="openEditModal(${i})" title="Open ${txt(m.legalName||m.name)}">
     <td class="col-smart" title="${txt(smartReason(m))}"><span style="font-size:12px;color:var(--muted)">#${smartRankOf(m)}</span></td>
-    <td class="col-name"><strong>${txt(m.legalName||m.name)}</strong>${(()=>{const c=claimedRoles(m);return c?` <span class="badge" style="background:#e0860022;color:#e08600" title="When this member joined their account to an existing record, that record was ${[c.isAdmin?'an admin':'',c.isSupervisor?'a supervisor':''].filter(Boolean).join(' and ')}. Permissions are never carried across automatically — check who this is, then tick the boxes below to grant them. Saving clears this flag.">Roles to review</span>`:''})()}</td>
+    <td class="col-name"><strong>${txt(m.legalName||m.name)}</strong>${(()=>{const c=claimedRoles(m);return c?` <span class="badge" style="background:#e0860022;color:#e08600" title="When this member joined their account to an existing record, that record was ${[c.isAdmin?'an admin':'',c.isSupervisor?'a supervisor':''].filter(Boolean).join(' and ')}. Permissions are never carried across automatically — check who this is, then open them and tick the boxes to grant them. Saving clears this flag.">Roles to review</span>`:''})()}</td>
     <td style="font-size:12px" title="${by?'Last changed by '+txt(by):''}">${changed?fmtDate(changed):dash}</td>
     <td style="text-align:center">${m.isAdmin?'<span class="badge badge-red">ADM</span>':'<span style="color:#ddd">—</span>'}</td>
     <td style="text-align:center">${m.isSupervisor?'<span class="badge badge-blue">SUP</span>':'<span style="color:#ddd">—</span>'}</td>
@@ -2431,7 +2582,7 @@ function renderMembersTable() {
     <td>${accessPassCell(m,i)}</td>
     <td style="font-size:12px">${fmtDate(m.membershipStart)}</td>
     <td style="font-size:12px">${fmtDate(m.membershipExpiry)}</td>
-    <td>${(m.punchPassRemaining||0)>0?`<span class="badge badge-blue">${m.punchPassRemaining}</span>`:dash}</td>
+    <td>${(m.punchPassRemaining||0)>0?`<span class="badge badge-blue">${escHtml(m.punchPassRemaining)}</span>`:dash}</td>
     <td style="font-size:12px">${txt(ec.name)}</td>
     <td ${dim}>${txt(ec.relationship)}</td>
     <td style="font-size:12px">${txt(ec.phone)}</td>
@@ -2439,7 +2590,7 @@ function renderMembersTable() {
     <td style="font-size:12px">${m.memberSince?fmtDate(m.memberSince):dash}</td>
     <td style="font-size:12px">${m.lastSignInAt?fmtDate(m.lastSignInAt):dash}</td>
     <td>${isActiveMember(m)
-      ? `<span class="badge badge-green" title="${holdsUsableAccess(m)?'Holds '+txt(accessPassName(m)).toLowerCase()+((m.punchPassRemaining||0)>0?' and '+m.punchPassRemaining+' punch'+(m.punchPassRemaining===1?'':'es'):''):'Last signed in '+fmtDate(m.lastSignInAt)}">Active</span>`
+      ? `<span class="badge badge-green" title="${holdsUsableAccess(m)?'Holds '+txt(accessPassName(m)).toLowerCase()+((m.punchPassRemaining||0)>0?' and '+escHtml(m.punchPassRemaining)+' punch'+(m.punchPassRemaining===1?'':'es'):''):'Last signed in '+fmtDate(m.lastSignInAt)}">Active</span>`
       : `<span class="badge badge-grey" title="${m.lastSignInAt?'Last signed in '+fmtDate(m.lastSignInAt):'Has never signed in'} — and holds no pass or punches">Inactive</span>`}</td>
     <td>${gaps.length?`<span class="badge" style="background:#e0860022;color:#e08600" title="Missing ${gaps.join(', ')} — the member is asked for these when they next open the app">Incomplete</span>`:'<span class="badge badge-green">Complete</span>'}</td>
   </tr>`;}).join('')}</tbody></table>`;
@@ -2483,14 +2634,16 @@ function filterMembers(rows) {
 
 function openEditModal(i) {
   editingMember=memberView[i];
-  // A claimed record's permissions are pre-ticked, not pre-granted: the admin
-  // still has to look at who this is and press Save. Ticking them here is the
-  // difference between "one click" and "go and find out what they used to be".
+  // A claimed record's permissions are described, never pre-ticked. The claim
+  // is on the member's own document, where they can write whatever they like,
+  // and it used to tick these boxes: an admin opening someone to fix a phone
+  // number and pressing Save would have made them an admin.
   const claimed=claimedRoles(editingMember);
-  if(claimed) setTimeout(()=>{
-    if(claimed.isSupervisor) document.getElementById('edit-sup').checked=true;
-    if(claimed.isAdmin)      document.getElementById('edit-adm').checked=true;
-  },0);
+  const claimNote=document.getElementById('edit-role-note');
+  claimNote.textContent=claimed
+    ? `This record says it used to belong to ${[claimed.isAdmin?'an admin':'',claimed.isSupervisor?'a supervisor':''].filter(Boolean).join(' and ')}. The member could have written that themselves, so check with them before ticking anything. Saving clears this note.`
+    : '';
+  claimNote.style.display=claimed?'':'none';
   const m=editingMember;
   document.getElementById('edit-modal-name').textContent=m.legalName||m.name||'Edit Member';
   document.getElementById('edit-legal').value=m.legalName||m.name||'';
@@ -2516,13 +2669,15 @@ function openEditModal(i) {
   document.getElementById('edit-waiver-signed').value=toLocalInput(w.signedAt);
   document.getElementById('edit-waiver-by').value=w.signedBy||'';
   const note=[];
-  if(w.guardian) note.push(`Guardian: ${w.guardian}`);
-  if(w.docUrl) note.push(`<a href="${w.docUrl}" target="_blank">Signed copy in Google Docs</a>`);
+  if(w.guardian) note.push(`Guardian: ${escHtml(w.guardian)}`);
+  const docUrl=safeUrl(w.docUrl);
+  if(docUrl) note.push(`<a href="${escHtml(docUrl)}" target="_blank" rel="noopener noreferrer">Signed copy in Google Docs</a>`);
   if(!w.signedAt && !m.waiverPdfUrl) note.push('No waiver on file.');
   document.getElementById('edit-waiver-note').innerHTML=note.join(' · ');
   const pdfLink=document.getElementById('edit-waiver-pdf-link');
-  pdfLink.href=m.waiverPdfUrl||'#';
-  pdfLink.style.display=m.waiverPdfUrl?'inline-flex':'none';
+  const pdfUrl=safeUrl(m.waiverPdfUrl);
+  pdfLink.href=pdfUrl||'#';
+  pdfLink.style.display=pdfUrl?'inline-flex':'none';
   onEditPassChange(true);
   document.getElementById('edit-modal').style.display='block';
 }
@@ -2625,6 +2780,10 @@ async function saveEdit() {
     claimedRoles:null,
     amendedBy:currentUser.email, amendedAt:new Date().toISOString()
   };
+  // Handing someone a role is the one edit here that gives away control of
+  // everyone else's record, so it is never a side effect of another edit.
+  const granting=[updates.isAdmin&&!editingMember.isAdmin?'an admin':'',updates.isSupervisor&&!editingMember.isSupervisor?'a supervisor':''].filter(Boolean).join(' and ');
+  if(granting && !confirm(`Make ${legalName} ${granting}?`)) return;
   // Cleared rather than left stale when the pass goes, so no expired dates
   // linger behind a member who holds nothing — and so a punch pass never
   // carries a period that would read back as a membership.
@@ -2644,8 +2803,12 @@ async function saveEdit() {
   updates.waiverLiability = signedAt
     ? JSON.stringify({ ...prevWaiver, signedAt:new Date(signedAt).toISOString(), signedBy:signedBy||legalName })
     : null;
-  try { await writeMember(editingMember.uid, updates); toast('Member updated'); closeEditModal(); loadMembers(); }
-  catch(e) { toast('Error: '+e.message,true); }
+  try {
+    await writeMember(editingMember.uid, updates);
+    const changes=describeMemberEdit(editingMember, updates);
+    if(changes) logActivity('Edited a member', editingMember.legalName||editingMember.name, changes);
+    toast('Member updated'); closeEditModal(); loadMembers();
+  } catch(e) { toast('Error: '+e.message,true); }
 }
 /** Both halves. The private one first: only an admin may remove it, and a
  *  supervisor stopped there leaves the member intact rather than half-gone. */
@@ -2657,7 +2820,7 @@ async function deleteMember(i) {
   if (!adminOnly('Deleting a member')) return;
   const m=memberView[i], name=m.legalName||m.name||'this member';
   if (!confirm(`Permanently delete "${name}"?\n\nThis cannot be undone.`)) return;
-  try { await deleteMemberRecord(m.uid); toast(`${name} removed`); loadMembers(); }
+  try { await deleteMemberRecord(m.uid); logActivity('Deleted a member', name); toast(`${name} removed`); loadMembers(); }
   catch(e) { toast('Error: '+e.message,true); }
 }
 async function deleteMemberFromModal() {
@@ -2667,6 +2830,7 @@ async function deleteMemberFromModal() {
   if (!confirm(`Permanently delete "${name}"?\n\nThis CANNOT be undone. All their data will be removed.`)) return;
   try {
     await deleteMemberRecord(editingMember.uid);
+    logActivity('Deleted a member', name);
     toast(`${name} removed`);
     closeEditModal();
     loadMembers();
@@ -2772,13 +2936,14 @@ function closeSeasonsModal() { document.getElementById('seasons-modal').style.di
 function renderSeasonsList() {
   const el=document.getElementById('seasons-list');
   if (!seasonList.length) { el.innerHTML='<p style="color:var(--muted);font-size:13px;padding:4px 0">No seasons yet. Add one below.</p>'; return; }
-  el.innerHTML=seasonList.map((s,i)=>`<div style="display:flex;align-items:center;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--border)"><span style="font-size:14px;font-weight:600">${s.name||s.id}</span><button class="btn btn-danger btn-sm" onclick="removeSeason(${i})">Remove</button></div>`).join('');
+  el.innerHTML=seasonList.map((s,i)=>`<div style="display:flex;align-items:center;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--border)"><span style="font-size:14px;font-weight:600">${escHtml(s.name||s.id)}</span><button class="btn btn-danger btn-sm" onclick="removeSeason(${i})">Remove</button></div>`).join('');
 }
 async function addSeason() {
   const name=document.getElementById('new-season-name').value.trim();
   if (!name) { toast('Season name is required',true); return; }
   try {
     const ref=await db.collection('boulderSeasons').add({name,createdAt:new Date().toISOString(),createdBy:currentUser.email});
+    logActivity('Added a season', name);
     const s={id:ref.id,name,createdAt:new Date().toISOString()};
     seasonList.unshift(s);
     const sel=document.getElementById('b-season');
@@ -2794,6 +2959,7 @@ async function removeSeason(i) {
   if (!confirm(`Remove season "${s.name||s.id}"?\n\nExisting boulders in this season are not affected.`)) return;
   try {
     await db.collection('boulderSeasons').doc(s.id).delete();
+    logActivity('Removed a season', s.name||s.id);
     seasonList.splice(i,1);
     const sel=document.getElementById('b-season');
     for (let j=0;j<sel.options.length;j++) { if(sel.options[j].value===s.id){sel.remove(j);break;} }
@@ -2843,6 +3009,7 @@ async function saveBoulder() {
       permissions:{ view:'members', edit:'admin' },
       createdByUid: currentUser.uid, createdAt:now, updatedAt:now,
     });
+    logActivity('Added a boulder', `${number?'#'+number+' ':''}${name}`);
     toast(`"${name}" added!`);
     closeBoulderModal();
     loadBoulders();
@@ -2859,9 +3026,9 @@ async function loadBoulders() {
     boulderList=list;
     renderBouldersTable();
     const st=document.getElementById('climbs-stats'); st.style.display='flex';
-    st.innerHTML=`<div class="stat-card"><div class="stat-num">${list.length}</div><div class="stat-label">Problems</div></div><div class="stat-card"><div class="stat-num">${list.reduce((s,b)=>s+(b.ascentCount||0),0)}</div><div class="stat-label">Total Ascents</div></div>`;
+    st.innerHTML=`<div class="stat-card"><div class="stat-num">${list.length}</div><div class="stat-label">Problems</div></div><div class="stat-card"><div class="stat-num">${list.reduce((s,b)=>s+(Number(b.ascentCount)||0),0)}</div><div class="stat-label">Total Ascents</div></div>`;
     document.getElementById('btn-climbs-csv').disabled=false;
-  } catch(e) { document.getElementById('climbs-table').innerHTML=`<p style="color:red;padding:16px">Error: ${e.message}</p>`; }
+  } catch(e) { document.getElementById('climbs-table').innerHTML=`<p style="color:red;padding:16px">Error: ${escHtml(e.message)}</p>`; }
 }
 function renderBouldersTable() {
   const getVal=(b,col)=>{
@@ -2883,13 +3050,13 @@ function renderBouldersTable() {
     <th ${sh('ascentCount')}>Ascents${sortIcon('boulders','ascentCount')}</th>
     <th></th>
   </tr></thead><tbody>${boulderList.map((b,i)=>{const grade=avgGrade(b.gradeVotes);return`<tr>
-    <td style="font-size:11px;color:var(--muted)">${b.number||b.internalId||''}</td>
-    <td><strong>${b.name||'—'}</strong></td>
-    <td style="font-size:12px">${b.setter||'—'}</td>
+    <td style="font-size:11px;color:var(--muted)">${escHtml(b.number||b.internalId)}</td>
+    <td><strong>${escHtml(b.name)||'—'}</strong></td>
+    <td style="font-size:12px">${escHtml(b.setter)||'—'}</td>
     <td>${gradeChip(grade)}</td>
-    <td style="font-size:12px">${b.tapeColor||'—'}</td>
-    <td style="font-size:12px">${(b.locations||[]).join(', ')||b.area||'—'}</td>
-    <td style="text-align:center">${b.ascentCount||0}</td>
+    <td style="font-size:12px">${escHtml(b.tapeColor)||'—'}</td>
+    <td style="font-size:12px">${escHtml([].concat(b.locations||[]).join(', ')||b.area)||'—'}</td>
+    <td style="text-align:center">${escHtml(b.ascentCount||0)}</td>
     <td><button class="btn btn-danger btn-sm" onclick="deleteBoulder(${i})">Remove</button></td>
   </tr>`;}).join('')}</tbody></table>`;
 }
@@ -2897,7 +3064,7 @@ function renderBouldersTable() {
 async function deleteBoulder(i) {
   const b=boulderList[i];
   if (!confirm(`Remove "${b.name}"?\n\nThis soft-deletes the problem (hides it from the app). It can be restored from Firestore.`)) return;
-  try { await db.collection('boulders').doc(b.id).update({ removed:true, updatedAt:new Date().toISOString() }); toast(`"${b.name}" removed`); loadBoulders(); }
+  try { await db.collection('boulders').doc(b.id).update({ removed:true, updatedAt:new Date().toISOString() }); logActivity('Removed a boulder', `${b.number?'#'+b.number+' ':''}${b.name}`); toast(`"${b.name}" removed`); loadBoulders(); }
   catch(e) { toast('Error: '+e.message,true); }
 }
 
@@ -3066,11 +3233,11 @@ function previewPurchaseImport() {
     '<table><thead><tr><th>Row</th><th>Member</th><th>Date</th><th>Purchase</th><th>Action</th><th>Detail</th></tr></thead><tbody>'+
     purchaseImportRows.map(r=>'<tr>'+
       '<td style="color:var(--muted);font-size:12px">'+r.line+'</td>'+
-      '<td style="font-size:12px">'+(r.userName||'<span style="color:#c0392b">—</span>')+'</td>'+
+      '<td style="font-size:12px">'+(escHtml(r.userName)||'<span style="color:#c0392b">—</span>')+'</td>'+
       '<td style="font-size:12px;white-space:nowrap">'+(r.timestamp?fmt(r.timestamp):'<span style="color:#c0392b">—</span>')+'</td>'+
       '<td style="font-size:12px">'+(r.pass&&r.pass!=='none'?accessPassLabel(r.pass):'<span style="color:#c0392b">—</span>')+'</td>'+
       '<td>'+verdictChip(r)+'</td>'+
-      '<td style="font-size:11px;color:var(--muted)">'+r.notes.join('; ')+'</td>'+
+      '<td style="font-size:11px;color:var(--muted)">'+escHtml(r.notes.join('; '))+'</td>'+
     '</tr>').join('')+
     '</tbody></table></div>';
 
@@ -3107,6 +3274,7 @@ async function runPurchaseImport() {
       });
       await batch.commit();
     }
+    logActivity('Imported purchases from a file', '', rows.length+' purchase'+(rows.length===1?'':'s'));
     toast('Imported '+rows.length+' purchase'+(rows.length===1?'':'s'));
     document.getElementById('pur-import-text').value='';
     document.getElementById('pur-import-file').value='';
@@ -3147,6 +3315,7 @@ async function submitPurchase() {
       userName:name, userId:'', timestamp, accessType:opt.accessType,
       notes, amendedBy:currentUser.email, amendedAt:new Date().toISOString(),
     });
+    logActivity('Recorded a purchase', name, [opt.accessType,fmt(timestamp),notes].filter(Boolean).join(' · '));
     toast('Purchase added');
     togglePurchaseAddForm();
     loadReceipts();
@@ -3170,10 +3339,10 @@ async function loadReceipts() {
   setLoading('rec-table');
   try {
     const snap=await db.collection('logs').get();
-    receiptList=snap.docs.map(d=>({id:d.id,...d.data()})).filter(e=>e.notes&&e.notes.includes('Purchased:'));
+    receiptList=snap.docs.map(d=>({id:d.id,...d.data()})).filter(e=>String(e.notes||'').includes('Purchased:'));
     renderReceiptsTable();
     document.getElementById('btn-rec-csv').disabled=!receiptList.length;
-  } catch(e) { document.getElementById('rec-table').innerHTML=`<p style="color:red;padding:16px">Error: ${e.message}</p>`; }
+  } catch(e) { document.getElementById('rec-table').innerHTML=`<p style="color:red;padding:16px">Error: ${escHtml(e.message)}</p>`; }
 }
 function renderReceiptsTable() {
   applySort(receiptList,'receipts');
@@ -3187,11 +3356,11 @@ function renderReceiptsTable() {
     <th ${sh('notes')}>Details${sortIcon('receipts','notes')}</th>
   </tr></thead><tbody>${receiptList.map((e,i)=>`<tr class="row-link" onclick="openPurchaseModal(${i})" title="Open this purchase">
     <td style="white-space:nowrap">${fmt(e.timestamp)}</td>
-    <td><strong>${e.userName||'—'}</strong></td>
+    <td><strong>${escHtml(e.userName)||'—'}</strong></td>
     <td>${isLegacyAccessType(e.accessType)
-      ? `<span title="Not a pass — this purchase predates naming the pass. Use the Fix button above.">${e.accessType} <span style="color:#c0392b">⚠</span></span>`
-      : (e.accessType||'—')}</td>
-    <td style="font-size:11px;color:var(--muted)">${e.notes||''}</td>
+      ? `<span title="Not a pass — this purchase predates naming the pass. Use the Fix button above.">${escHtml(e.accessType)} <span style="color:#c0392b">⚠</span></span>`
+      : (escHtml(e.accessType)||'—')}</td>
+    <td style="font-size:11px;color:var(--muted)">${escHtml(e.notes)}</td>
   </tr>`).join('')}</tbody></table>`;
   fitTableToViewport('rec-table');
   updateRepairButton();
@@ -3249,6 +3418,7 @@ async function repairLegacyAccessTypes() {
       });
       await batch.commit();
     }
+    logActivity('Repaired old purchase records', '', fixable.length+' purchase'+(fixable.length===1?'':'s'));
     toast('Repaired '+fixable.length+' purchase'+(fixable.length===1?'':'s')
       + (stuck?' — '+stuck+' left, no pass in the notes':''));
     loadReceipts();
@@ -3281,7 +3451,7 @@ function openPurchaseModal(i) {
   // before purchases named the pass — so it is added as an option rather than
   // silently re-pointed at whatever happens to be first in the list.
   const types = [...new Set([...Object.values(ACCESS_PASS_LABELS), e.accessType].filter(Boolean))];
-  sel.innerHTML = types.map(t=>`<option${t===e.accessType?' selected':''}>${t}</option>`).join('');
+  sel.innerHTML = types.map(t=>`<option${t===e.accessType?' selected':''}>${escHtml(t)}</option>`).join('');
   document.getElementById('purchase-modal').style.display='block';
 }
 function closePurchaseModal() { editingPurchase=null; document.getElementById('purchase-modal').style.display='none'; }
@@ -3304,6 +3474,7 @@ async function savePurchase() {
       notes: kept,
       amendedBy: currentUser.email, amendedAt: new Date().toISOString(),
     });
+    logActivity('Edited a purchase', name, [document.getElementById('pur-edit-access').value, when?fmt(new Date(when).toISOString()):'', kept].filter(Boolean).join(' · '));
     toast('Purchase updated');
     closePurchaseModal();
     loadReceipts();
@@ -3321,6 +3492,7 @@ ${fmt(e.timestamp)}
 This cannot be undone.`)) return;
   try {
     await db.collection('logs').doc(e.id).delete();
+    logActivity('Deleted a purchase', e.userName, [e.accessType,fmt(e.timestamp),e.notes].filter(Boolean).join(' · '));
     toast('Purchase deleted');
     closePurchaseModal();
     loadReceipts();
@@ -3360,7 +3532,7 @@ async function backupAllToDrive() {
     await uploadToDrive(`KBC_Climbs_${today()}.csv`,buildBouldersCSVBlob(boulders),'text/csv','climbs');
 
     toast('Saving purchases CSV… (5/5)');
-    const purchases=logs.filter(e=>e.notes&&e.notes.includes('Purchased:'));
+    const purchases=logs.filter(e=>String(e.notes||'').includes('Purchased:'));
     await uploadToDrive(`KBC_Purchases_${today()}.csv`,new Blob([toCSV([['Date/Time','Member','Access Type','Details'],...purchases.map(e=>[fmt(e.timestamp),e.userName,e.accessType,e.notes])])],{type:'text/csv'}),'text/csv','receipts');
 
     toast('✓ Backup complete — 5 files saved to Drive!');
