@@ -166,7 +166,7 @@ export function BoulderFormModal({
         </Field>
 
         <Field label="Name (optional)">
-          <input className="kbc-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. The Crimper" />
+          <input className="kbc-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. The Crimper" maxLength={100} />
         </Field>
 
         <Field label="Tape Color *">
@@ -174,7 +174,7 @@ export function BoulderFormModal({
         </Field>
 
         <Field label="Setter (optional)">
-          <input className="kbc-input" value={setter} onChange={(e) => setSetter(e.target.value)} placeholder="Leave blank for Unknown setter" />
+          <input className="kbc-input" value={setter} onChange={(e) => setSetter(e.target.value)} placeholder="Leave blank for Unknown setter" maxLength={100} />
         </Field>
 
         <Field label="Location">

@@ -4,6 +4,13 @@ All notable changes to KBC Scheduler are documented here.
 
 ---
 
+## [Unreleased] — 2026-12-22, one-line boulder cards, open editing
+
+### Changed
+- **A boulder card is two lines.** The first holds the number, name, walls (as coloured YW/BW/… tags), tape colour and a small block in the grade's colour, marked where the average vote sits in it, all at one size. The second has your sent or tried status, likes and climbs, then Project, Like and Log. The setter is shown on the boulder's own page.
+- **Community badges** on a boulder's page come after the grade, one per line.
+- **Any member can edit any boulder's details:** number, name, tape, setter, walls, setter grade and setter badges. Every edit is in the activity log. Adding and removing boulders, and removing other people's votes, are unchanged. The database checks the values are sensible (a whole number, a tape colour of up to 40 characters, known walls, and so on).
+
 ## [Unreleased] — 2026-12-22, lighter boulder cards
 
 ### Changed

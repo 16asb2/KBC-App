@@ -109,8 +109,8 @@ service cloud.firestore {
         request.resource.data.get('uid', '') == request.auth.uid;
     }
 
-    // What an ordinary member may change on a boulder: their own like and their
-    // own grade vote, and nothing else.
+    // One of the two things an ordinary member may change on a boulder: their
+    // own like and their own grade vote (the other is below).
     //
     // This used to be a list of fields they could NOT touch, which left every
     // field missing from it open — tapeColor, number, createdByUid — and let
@@ -132,6 +132,34 @@ service cloud.firestore {
         after.size() == after.toSet().size() &&
         after.toSet().difference(before.toSet()).hasOnly([request.auth.uid]) &&
         before.toSet().difference(after.toSet()).hasOnly([request.auth.uid]);
+    }
+
+    // The other thing any member may change on a boulder, since 2026-12-22:
+    // the details the edit form holds. The gym chose openness over guardrails
+    // here, since every edit is in the activity log. Creating and removing a
+    // boulder, and other people's likes and votes, stay out of reach. Only the
+    // fields being changed are checked, so a boulder already holding an odd
+    // value elsewhere can still be edited. Walls must be ones in
+    // web/src/domain/walls.ts.
+    function onlyChangesBoulderDetails() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      let b = request.resource.data;
+      return changed.hasOnly(['name', 'number', 'tapeColor', 'setter', 'locations',
+                              'setterGradeVote', 'setterBadges', 'updatedAt']) &&
+        changed.hasAny(['updatedAt']) && isDatedNow(b.updatedAt) &&
+        (!changed.hasAny(['name']) || (b.name is string && b.name.size() <= 100)) &&
+        (!changed.hasAny(['number']) || (b.number is int && b.number > 0)) &&
+        (!changed.hasAny(['tapeColor']) ||
+          (b.tapeColor is string && b.tapeColor.size() > 0 && b.tapeColor.size() <= 40)) &&
+        (!changed.hasAny(['setter']) || (b.setter is string && b.setter.size() <= 100)) &&
+        (!changed.hasAny(['locations']) ||
+          (b.locations is list && b.locations.size() <= 6 &&
+           b.locations.hasOnly(['Yellow Wall', 'Blue Wall', 'Green Wall',
+                                'Cave Left', 'Cave Middle', 'Cave Right']))) &&
+        (!changed.hasAny(['setterGradeVote']) ||
+          b.setterGradeVote == null || isOnGradeScale(b.setterGradeVote)) &&
+        (!changed.hasAny(['setterBadges']) ||
+          (b.setterBadges is list && b.setterBadges.size() <= 60));
     }
 
     // A position on the 0–4 grade bar (web/src/domain/gradeVote.ts).
@@ -519,7 +547,8 @@ service cloud.firestore {
       allow read:           if isAuthenticated();
       allow create, delete: if isSupervisorOrAdmin();
       allow update:         if isSupervisorOrAdmin() ||
-                               (isAuthenticated() && onlyChangesOwnLikeAndVote());
+                               (isAuthenticated() &&
+                                (onlyChangesOwnLikeAndVote() || onlyChangesBoulderDetails()));
 
       match /comments/{commentId} {
         allow read:           if isAuthenticated();
