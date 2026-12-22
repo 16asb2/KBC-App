@@ -49,8 +49,6 @@ function boulder(over: Partial<Boulder> = {}): Boulder {
     createdAt: '',
     updatedAt: '',
     locations: ['Cave Right'],
-    thumb: '',
-    hasPhoto: false,
     removed: false,
     likes: [],
     setterGradeVote: null,

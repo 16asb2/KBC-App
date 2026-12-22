@@ -1,23 +1,18 @@
-import { useEffect, useState } from 'react'
-import { BadgeIcon } from '@/components/BadgeIcon'
-import { DropdownPicker } from '@/components/DropdownPicker'
+import { useState } from 'react'
+import { BadgeChecklist } from '@/components/BadgeChecklist'
 import { GradeBar } from '@/components/GradeBar'
-import { GymMap } from '@/components/GymMap'
-import { CircleCropModal } from '@/components/CircleCropModal'
 import { Modal } from '@/components/Modal'
+import { WallButtons } from '@/components/WallButtons'
 import { KBC } from '@/constants/theme'
+import { boulderNumberError } from '@/domain/boulderNumber'
 import { gradeIndexFromPosition } from '@/domain/gradeVote'
-import { resizeImageFileToDataUrl } from '@/utils/imageResize'
 import {
-  BADGE_GROUPS,
   GRADES,
   GRADE_COLORS,
   GRADE_TEXT,
-  LOCATIONS,
   createBoulder,
-  getBoulderPhoto,
+  isBoulderNumberTaken,
   removeBoulder,
-  setBoulderPhoto,
   setGradeVote,
   updateBoulder,
   type Boulder,
@@ -25,35 +20,23 @@ import {
 
 export type BoulderFormMode = { type: 'add'; seasonId: string; nextNumber: number } | { type: 'edit'; boulder: Boulder }
 
-// Ported from mobile@1cdfada/app/(tabs)/boulders.tsx's BoulderFormModal. Location
-// uses the same plain checkbox list as BoulderFilterModal instead of
-// mobile's visual GymMap. Photo picker uses a file input + canvas resize
-// (utils/imageResize.ts) instead of expo-image-picker/expo-image-manipulator
-// — same target format (base64 JPEG data URI, width 1080, quality 0.7).
-//
-// Two files come out of one picked image: `photo` (the full picture, shown in
-// the overview) and `thumb` (a 96px square crop, drawn as the round icon on
-// every boulder card). They are always written together, so the icon cannot
-// drift out of date with the picture it came from.
+// Ported from mobile@1cdfada/app/(tabs)/boulders.tsx's BoulderFormModal, then cut
+// down: the floor-plan map, the photo and list icon, the tape-colour list and
+// the badge icon grid are gone, for a row of wall buttons, a plain text box and
+// a badge checklist. Pictures were the heaviest thing the Boulders tab loaded.
 export function BoulderFormModal({
   mode,
   onClose,
   onSaved,
   userUid,
-  defaultSetter,
   canRemove,
-  tapeColorPool,
-  onAddTapeColor,
   existingNumbers,
 }: {
   mode: BoulderFormMode
   onClose: () => void
   onSaved: (updated?: Boulder) => void
   userUid: string
-  defaultSetter: string
   canRemove: boolean
-  tapeColorPool: string[]
-  onAddTapeColor: (color: string) => void
   existingNumbers: number[]
 }) {
   const isEdit = mode.type === 'edit'
@@ -62,43 +45,14 @@ export function BoulderFormModal({
   const [name, setName] = useState(b?.name ?? '')
   const [boulderNumber, setBoulderNumber] = useState(String(isEdit ? (b?.number ?? 1) : (mode as { type: 'add'; nextNumber: number }).nextNumber))
   const [tapeColor, setTapeColor] = useState(b?.tapeColor ?? '')
-  const [newTapeColorText, setNewTapeColorText] = useState('')
-  const [setter, setSetter] = useState(b?.setter ?? defaultSetter)
+  // Blank by default: whoever adds a boulder is often not who set it.
+  const [setter, setSetter] = useState(b?.setter ?? '')
   const [locations, setLocations] = useState<string[]>(b?.locations ?? [])
-  const [photo, setPhoto] = useState('')
-  const [thumb, setThumb] = useState(b?.thumb ?? '')
-  const [photoBusy, setPhotoBusy] = useState(false)
-  // The existing picture is not on the boulder document, so editing has to go
-  // and get it. Until it arrives the form knows only that there *is* one
-  // (`hasPhoto`), and `photoDirty` stays false — so saving before it loads
-  // leaves the stored picture alone rather than blanking it.
-  const [photoLoading, setPhotoLoading] = useState(Boolean(b?.hasPhoto))
-  const [photoDirty, setPhotoDirty] = useState(false)
-  // The picture currently open in the circle cropper, or null. Held apart from
-  // `photo`: the icon may come from an entirely different image.
-  const [cropSource, setCropSource] = useState<string | null>(null)
-  const [iconBusy, setIconBusy] = useState(false)
   const [gradeIdx, setGradeIdx] = useState<number | null>(b?.setterGradeVote ?? null)
   const [selectedBadges, setSelectedBadges] = useState<string[]>(b?.setterBadges ?? [])
   const [localGradeVotes, setLocalGradeVotes] = useState<Record<string, number>>(b?.gradeVotes ?? {})
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    if (!b?.hasPhoto) return
-    let cancelled = false
-    getBoulderPhoto(b.id)
-      .then((p) => {
-        if (!cancelled) setPhoto(p)
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (!cancelled) setPhotoLoading(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [b?.id, b?.hasPhoto])
 
   function toggleLocation(loc: string) {
     setLocations((prev) => (prev.includes(loc) ? prev.filter((l) => l !== loc) : [...prev, loc]))
@@ -122,79 +76,46 @@ export function BoulderFormModal({
     }
   }
 
-  async function handlePhotoChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0]
-    e.target.value = ''
-    if (!file) return
-    setPhotoBusy(true)
-    try {
-      const full = await resizeImageFileToDataUrl(file)
-      setPhoto(full)
-      setPhotoDirty(true)
-    } catch {
-      setError('Could not process the image. Please try a different one.')
-    } finally {
-      setPhotoBusy(false)
-    }
-  }
-
-  async function handleIconPick(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0]
-    e.target.value = ''
-    if (!file) return
-    setIconBusy(true)
-    try {
-      // Normalised to a JPEG data URI first. That is the same path the photo
-      // takes, and it is what makes an iPhone's HEIC workable — see
-      // utils/imageResize.ts. The cropper then works in plain image pixels.
-      setCropSource(await resizeImageFileToDataUrl(file))
-    } catch {
-      setError('Could not process the image. Please try a different one.')
-    } finally {
-      setIconBusy(false)
-    }
-  }
-
   async function handleSave() {
     setError(null)
-    if (!tapeColor.trim()) return setError('Please select or add a tape color.')
-    const parsedNumber = parseInt(boulderNumber, 10)
-    if (!boulderNumber.trim() || isNaN(parsedNumber) || parsedNumber < 1) return setError('Please enter a valid boulder number.')
-    const isDuplicate = existingNumbers.some((n) => n === parsedNumber && (!isEdit || n !== b?.number))
-    if (isDuplicate) return setError(`Boulder #${parsedNumber} already exists this season. Choose a different number.`)
+    const tape = tapeColor.trim()
+    if (!tape) return setError('Please enter a tape color.')
+    const ownNumber = b?.number ?? null
+    const numberError = boulderNumberError(boulderNumber, existingNumbers, ownNumber)
+    if (numberError) return setError(numberError)
+    const parsedNumber = parseInt(boulderNumber.trim(), 10)
+    const seasonId = isEdit ? (b?.seasonId ?? '') : (mode as { seasonId: string }).seasonId
 
     setSaving(true)
     try {
+      // The list this screen was given is as old as the screen. Someone else
+      // may have added a boulder since, so ask again just before saving.
+      if (parsedNumber !== ownNumber && (await isBoulderNumberTaken(seasonId, parsedNumber, b?.id))) {
+        setError(`Boulder #${parsedNumber} already exists this season. Choose a different number.`)
+        return
+      }
       const now = new Date().toISOString()
       if (isEdit && b) {
-        await updateBoulder(b.id, { name, number: parsedNumber, tapeColor, setter, locations, thumb, setterGradeVote: gradeIdx, setterBadges: selectedBadges, updatedAt: now })
-        // Only when the picker was actually used. A photo is the largest write
-        // this form makes, and re-sending an unchanged one on every rename
-        // would cost the most for the least.
-        if (photoDirty) await setBoulderPhoto(b.id, photo)
-        onSaved({ ...b, name, number: parsedNumber, tapeColor, setter, locations, thumb, hasPhoto: photoDirty ? Boolean(photo) : (b.hasPhoto ?? false), setterGradeVote: gradeIdx ?? null, setterBadges: selectedBadges, gradeVotes: localGradeVotes, updatedAt: now })
+        await updateBoulder(b.id, { name, number: parsedNumber, tapeColor: tape, setter, locations, setterGradeVote: gradeIdx, setterBadges: selectedBadges, updatedAt: now })
+        onSaved({ ...b, name, number: parsedNumber, tapeColor: tape, setter, locations, setterGradeVote: gradeIdx ?? null, setterBadges: selectedBadges, gradeVotes: localGradeVotes, updatedAt: now })
       } else if (mode.type === 'add') {
-        await createBoulder(
-          {
+        await createBoulder({
           seasonId: mode.seasonId,
           number: parsedNumber,
           name,
-          tapeColor,
+          tapeColor: tape,
           setter,
           setterEmail: '',
           createdByUid: userUid,
           createdAt: now,
           updatedAt: now,
           locations,
-          thumb,
           removed: false,
           likes: [],
           setterGradeVote: gradeIdx,
           setterBadges: selectedBadges,
           gradeVotes: {},
-          },
-          photo,
-        )
+        })
         onSaved()
       }
     } catch (e) {
@@ -249,30 +170,7 @@ export function BoulderFormModal({
         </Field>
 
         <Field label="Tape Color *">
-          <DropdownPicker
-            options={[{ label: 'Select tape color…', value: '' }, ...tapeColorPool.map((c) => ({ label: c, value: c }))]}
-            value={tapeColor}
-            onChange={setTapeColor}
-            placeholder="Select tape color…"
-            accentColor={KBC.lime}
-          />
-          <div className="mt-2 flex gap-2">
-            <input className="kbc-input flex-1" value={newTapeColorText} onChange={(e) => setNewTapeColorText(e.target.value)} placeholder="Add new color…" />
-            <button
-              type="button"
-              onClick={() => {
-                const c = newTapeColorText.trim()
-                if (!c) return
-                onAddTapeColor(c)
-                setTapeColor(c)
-                setNewTapeColorText('')
-              }}
-              className="shrink-0 rounded-xl px-4 text-sm font-bold text-white"
-              style={{ background: KBC.black }}
-            >
-              Add
-            </button>
-          </div>
+          <input className="kbc-input" value={tapeColor} onChange={(e) => setTapeColor(e.target.value)} placeholder="e.g. Orange" maxLength={40} />
         </Field>
 
         <Field label="Setter (optional)">
@@ -280,23 +178,7 @@ export function BoulderFormModal({
         </Field>
 
         <Field label="Location">
-          <GymMap selected={locations} onToggle={toggleLocation} />
-          <div className="flex flex-wrap gap-2">
-            {LOCATIONS.map((loc) => {
-              const on = locations.includes(loc)
-              return (
-                <button
-                  key={loc}
-                  type="button"
-                  onClick={() => toggleLocation(loc)}
-                  className="rounded-full border px-3 py-1.5 text-xs font-bold"
-                  style={on ? { background: KBC.cyan, borderColor: KBC.cyan, color: '#fff' } : { borderColor: '#ddd', color: '#555' }}
-                >
-                  {loc}
-                </button>
-              )
-            })}
-          </div>
+          <WallButtons selected={locations} onToggle={toggleLocation} />
         </Field>
 
         <Field label="Setter Grade">
@@ -329,101 +211,8 @@ export function BoulderFormModal({
           </Field>
         )}
 
-        <Field label="Photo (optional)">
-          {photoLoading ? (
-            <p className="rounded-xl border border-dashed border-neutral-300 p-4 text-center text-sm text-neutral-400">Loading photo…</p>
-          ) : photo ? (
-            <div className="space-y-2">
-              <img src={photo} alt="" className="max-h-48 w-full rounded-lg object-contain" />
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => setCropSource(photo)}
-                  className="text-sm font-bold"
-                  style={{ color: KBC.cyan }}
-                >
-                  Make icon from this
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPhoto('')
-                    setPhotoDirty(true)
-                  }}
-                  className="ml-auto text-sm font-bold text-red-600"
-                >
-                  ✕ Remove
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="flex gap-2">
-              {/* Two inputs rather than one: `capture` asks the OS for the
-                  camera directly, which is what "take a picture of this
-                  problem" wants, but it also removes the option to pick an
-                  existing shot — so the library path stays beside it. On a
-                  desktop browser `capture` is ignored and both open a file
-                  dialog. */}
-              <PhotoInput label={photoBusy ? 'Processing…' : '📷 Take Photo'} capture busy={photoBusy} onPick={handlePhotoChange} />
-              <PhotoInput label={photoBusy ? 'Processing…' : '🖼 Choose Photo'} busy={photoBusy} onPick={handlePhotoChange} />
-            </div>
-          )}
-        </Field>
-
-        {/* The icon is its own picture and its own crop, not a square cut out
-            of the photo above. A wide shot of a problem centres on the wall,
-            and the automatic middle of one is almost never the hold or the
-            move that would identify it in a list. "Make icon from this" is
-            there for when the photo genuinely is the right source — it opens
-            the same cropper, seeded. */}
-        <Field label="List icon (optional)">
-          <div className="flex items-center gap-3">
-            {thumb ? (
-              <img src={thumb} alt="" className="size-14 shrink-0 rounded-full border border-neutral-200 object-cover" />
-            ) : (
-              <div className="flex size-14 shrink-0 items-center justify-center rounded-full border border-dashed border-neutral-300 text-[11px] font-bold text-neutral-300">
-                none
-              </div>
-            )}
-            <div className="min-w-0 flex-1">
-              <p className="text-xs text-neutral-400">
-                {thumb ? 'Shown beside this boulder in the list.' : 'Pick a picture and choose the circle to show in the list.'}
-              </p>
-              <div className="mt-1.5 flex flex-wrap gap-2">
-                <IconInput label={iconBusy ? 'Processing…' : '📷 Take'} capture busy={iconBusy} onPick={handleIconPick} />
-                <IconInput label={iconBusy ? 'Processing…' : '🖼 Choose'} busy={iconBusy} onPick={handleIconPick} />
-                {thumb && (
-                  <button type="button" onClick={() => setThumb('')} className="text-xs font-bold text-red-600">
-                    Remove
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-        </Field>
-
         <Field label={`Setter Badges${selectedBadges.length > 0 ? ` · ${selectedBadges.length} selected` : ''}`}>
-          {BADGE_GROUPS.map((group) => (
-            <div key={group.title} className="mt-2 first:mt-0">
-              <p className="mb-1 text-[11px] font-bold text-neutral-400 uppercase">{group.title}</p>
-              <div className="flex flex-wrap gap-1">
-                {group.badges.map((badge) => {
-                  const on = selectedBadges.includes(badge)
-                  return (
-                    <BadgeIcon
-                      key={badge}
-                      label={badge}
-                      count={0}
-                      selected={on}
-                      size="sm"
-                      compact
-                      onPress={() => setSelectedBadges((prev) => (on ? prev.filter((x) => x !== badge) : [...prev, badge]))}
-                    />
-                  )
-                })}
-              </div>
-            </div>
-          ))}
+          <BadgeChecklist selected={selectedBadges} onChange={setSelectedBadges} />
         </Field>
 
         {error && <p className="text-sm font-semibold text-red-600">{error}</p>}
@@ -445,72 +234,7 @@ export function BoulderFormModal({
         )}
       </div>
 
-      {/* Rendered after the form so it paints on top — same ordering rule the
-          Boulders page relies on for its stack of modals. */}
-      {cropSource && (
-        <CircleCropModal
-          src={cropSource}
-          onCancel={() => setCropSource(null)}
-          onDone={(icon) => {
-            setThumb(icon)
-            setCropSource(null)
-          }}
-        />
-      )}
     </Modal>
-  )
-}
-
-/** A small pill-shaped file button, for the icon row where space is tight. */
-function IconInput({
-  label,
-  capture = false,
-  busy,
-  onPick,
-}: {
-  label: string
-  capture?: boolean
-  busy: boolean
-  onPick: (e: React.ChangeEvent<HTMLInputElement>) => Promise<void>
-}) {
-  return (
-    <label className="cursor-pointer rounded-full border border-neutral-300 px-3 py-1 text-xs font-bold text-neutral-600">
-      {label}
-      <input
-        type="file"
-        accept="image/*"
-        {...(capture ? { capture: 'environment' as const } : {})}
-        className="hidden"
-        onChange={(e) => void onPick(e)}
-        disabled={busy}
-      />
-    </label>
-  )
-}
-
-function PhotoInput({
-  label,
-  capture = false,
-  busy,
-  onPick,
-}: {
-  label: string
-  capture?: boolean
-  busy: boolean
-  onPick: (e: React.ChangeEvent<HTMLInputElement>) => Promise<void>
-}) {
-  return (
-    <label className="block flex-1 cursor-pointer rounded-xl border border-dashed border-neutral-300 p-4 text-center text-sm font-bold text-neutral-500">
-      {label}
-      <input
-        type="file"
-        accept="image/*"
-        {...(capture ? { capture: 'environment' as const } : {})}
-        className="hidden"
-        onChange={(e) => void onPick(e)}
-        disabled={busy}
-      />
-    </label>
   )
 }
 

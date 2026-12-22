@@ -1,17 +1,14 @@
 import { useState } from 'react'
 import { BadgeIcon } from '@/components/BadgeIcon'
 import { DropdownPicker } from '@/components/DropdownPicker'
-import { GymMap } from '@/components/GymMap'
 import { Modal } from '@/components/Modal'
+import { WallButtons } from '@/components/WallButtons'
 import { KBC } from '@/constants/theme'
 import { DEFAULT_BOULDER_FILTER, type BoulderFilterState } from '@/domain/boulderFilters'
-import { BADGE_GROUPS, GRADES, GRADE_COLORS, GRADE_TEXT, LOCATIONS } from '@/services/boulders'
+import { BADGE_GROUPS, GRADES, GRADE_COLORS, GRADE_TEXT } from '@/services/boulders'
 
-// Ported from mobile@1cdfada/app/(tabs)/boulders.tsx's FilterModal, including its
-// GymMap floor-plan picker. The plain chip row is kept below the map rather
-// than replaced by it: the map's chips are rotated to sit alongside the walls
-// they name, which makes them small targets, and the row is the accessible
-// path. Both drive the same filter state.
+// Ported from mobile@1cdfada/app/(tabs)/boulders.tsx's FilterModal. Walls are
+// picked with the same row of six buttons as the add/edit boulder screen.
 export function BoulderFilterModal({
   filters,
   onChange,
@@ -61,22 +58,8 @@ export function BoulderFilterModal({
 
         <div>
           <FieldLabel>Location</FieldLabel>
-          <GymMap selected={local.locations} onToggle={toggleLoc} />
-          <div className="mt-1.5 flex flex-wrap gap-2">
-            {LOCATIONS.map((loc) => {
-              const on = local.locations.includes(loc)
-              return (
-                <button
-                  key={loc}
-                  type="button"
-                  onClick={() => toggleLoc(loc)}
-                  className="rounded-full border px-3 py-1.5 text-xs font-bold"
-                  style={on ? { background: KBC.cyan, borderColor: KBC.cyan, color: '#fff' } : { borderColor: '#ddd', color: '#555' }}
-                >
-                  {loc}
-                </button>
-              )
-            })}
+          <div className="mt-1.5">
+            <WallButtons selected={local.locations} onToggle={toggleLoc} />
           </div>
         </div>
 

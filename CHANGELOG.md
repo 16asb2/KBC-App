@@ -4,6 +4,19 @@ All notable changes to KBC Scheduler are documented here.
 
 ---
 
+## [Unreleased] — 2026-12-22, simpler boulders
+
+### Changed
+- **Adding or editing a boulder is shorter.** The walls are a row of six buttons in their own colours (YW, BW, GW, CL, CM, CR) instead of the floor plan, and the filter screen and a boulder's details use them too. Setter badges are a dropdown with a checkbox on each line. The tape colour is typed in rather than picked from a list. The setter box starts empty.
+- **The next boulder number comes from the list on screen.** Opening the form no longer downloads the whole season again. It can still be changed, and numbers may skip.
+
+### Removed
+- **Boulder photos and list icons.** Every icon was stored on its boulder, so the Boulders tab downloaded all of them each time it opened. The stored pictures are deleted by `scripts/clear-boulder-pictures.mjs`. Photos on logged climbs stay.
+- **The private star rating on boulders,** in a boulder's details and when logging a climb on one. Saved ratings are deleted by the same script. Outside climbs in the Log Book keep their stars.
+
+### Fixed
+- **Two boulders can no longer be saved with the same number** when two people add them at once. The form checks the database again just before saving, rather than only the list it was opened with.
+
 ## [Unreleased] — 2026-12-21, calendar changes checked by the server
 
 ### Security
