@@ -1,5 +1,6 @@
 /**
- * Security-rules tests for boulder likes and grade votes in ../firestore.rules.
+ * Security-rules tests for boulder likes, grade votes and member edits in
+ * ../firestore.rules.
  *
  *   npm run test:emulated          (needs Java — the Firestore emulator is a JVM app)
  *
@@ -110,18 +111,60 @@ test('a member cannot touch votes that are not theirs, or vote off the scale', a
   await assertFails(vote(db, 'jane', 'Black'))
 })
 
+test("a member can edit a boulder's details, as the edit form saves them", async () => {
+  const db = asUser('jane')
+  await assertSucceeds(
+    updateDoc(boulder(db), {
+      name: 'Mine',
+      number: 7,
+      tapeColor: 'Blue',
+      setter: 'Jane',
+      locations: ['Cave Left', 'Blue Wall'],
+      setterGradeVote: 1.5,
+      setterBadges: ['Crimps'],
+      // The form sends fields it did not change too; those are not checked.
+      likes: ['bob'],
+      gradeVotes: { bob: 2 },
+      updatedAt: now(),
+    }),
+  )
+  await assertSucceeds(updateDoc(boulder(db, 'bare'), { setterGradeVote: null, updatedAt: now() }))
+})
+
+test("a member's boulder edit must stay in bounds", async () => {
+  const db = asUser('jane')
+  for (const change of [
+    { name: 'x'.repeat(101) },
+    { number: 0 },
+    { number: 1.5 },
+    { number: '7' },
+    { tapeColor: '' },
+    { tapeColor: 'x'.repeat(41) },
+    { setter: 'x'.repeat(101) },
+    { locations: ['Roof'] },
+    { locations: 'Cave Left' },
+    { setterGradeVote: 9 },
+    { setterBadges: 'Crimps' },
+  ]) {
+    await assertFails(updateDoc(boulder(db), { ...change, updatedAt: now() }))
+  }
+})
+
 test('a member cannot change anything else on a boulder', async () => {
   const db = asUser('jane')
   for (const change of [
+    // Details without a fresh updatedAt, or with a made-up one.
     { name: 'Mine' },
-    { number: 99 },
-    { tapeColor: 'Blue' },
-    { createdByUid: 'jane' },
-    { setterGradeVote: 0 },
-    { setterBadges: ['x'] },
-    { hasPhoto: false },
-    { extra: true },
-    { updatedAt: '2020-01-01T00:00:00.000Z' },
+    { tapeColor: 'Blue', updatedAt: '2020-01-01T00:00:00.000Z' },
+    // Fields that are not details.
+    { createdByUid: 'jane', updatedAt: now() },
+    { removed: true, updatedAt: now() },
+    { seasonId: 'other', updatedAt: now() },
+    { hasPhoto: true, updatedAt: now() },
+    { extra: true, updatedAt: now() },
+    // A detail alongside someone else's like or vote.
+    { name: 'Mine', likes: [], updatedAt: now() },
+    { name: 'Mine', gradeVotes: {}, updatedAt: now() },
   ]) {
     await assertFails(updateDoc(boulder(db), change))
   }

@@ -1,9 +1,9 @@
 import { useMemo } from 'react'
 import { KBC } from '@/constants/theme'
-import { GradeBar } from '@/components/GradeBar'
+import { GradeChip } from '@/components/GradeBar'
 import { computeAggregates, getPersonalStatus } from '@/domain/climbAggregates'
-import { averageVotePosition, gradeIndexFromPosition } from '@/domain/gradeVote'
-import { GRADES, type Boulder } from '@/services/boulders'
+import { wallFor } from '@/domain/walls'
+import type { Boulder } from '@/services/boulders'
 import type { PersonalClimb } from '@/services/climblog'
 
 // Ported from mobile@1cdfada/app/(tabs)/boulders.tsx's ClimbCard.
@@ -44,16 +44,6 @@ export function BoulderCard({
     return gv
   }, [boulder.gradeVotes, boulder.setterGradeVote])
 
-  // The band the community average lands in, as GradeBar draws it.
-  const avgPosition = averageVotePosition(Object.values(gradeVotesMap))
-  const gradeLabel = avgPosition === null ? 'Ungraded' : GRADES[gradeIndexFromPosition(avgPosition)]
-
-  // A named problem puts its name on the first line and its walls underneath.
-  // Unnamed, the walls move up into the first line.
-  const walls = boulder.locations.slice(0, 2).join(', ')
-  const title = boulder.name || walls || `Boulder #${boulder.number}`
-  const subtitle = boulder.name ? walls : ''
-
   function stop(e: React.MouseEvent) {
     e.stopPropagation()
   }
@@ -76,58 +66,55 @@ export function BoulderCard({
       }}
       className="w-full cursor-pointer rounded-2xl bg-white p-4 text-left shadow-sm"
     >
-      {/* Row 1: identity on the left, the numbers on one line at top right */}
-      <div className="flex items-start gap-2.5">
-        <span className="shrink-0 rounded-lg bg-neutral-100 px-2 py-1 text-xs font-extrabold text-neutral-600">
+      {/* Line 1: number, name, walls, tape, grade. One size throughout. */}
+      <div className="flex min-w-0 items-center gap-2 text-sm">
+        <span className="shrink-0 rounded-md bg-neutral-100 px-1.5 py-0.5 font-extrabold text-neutral-700">
           #{boulder.number}
         </span>
-        <div className="min-w-0 flex-1">
-          <p className="truncate font-bold text-neutral-900">{title}</p>
-          {subtitle && <p className="truncate text-xs text-neutral-600">{subtitle}</p>}
-          {boulder.setter && (
-            <p className="truncate text-xs text-neutral-400">by {boulder.setter}</p>
-          )}
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          {likeCount > 0 && (
-            <span className="text-xs font-bold text-[#e91e63]" title={`${likeCount} like${likeCount !== 1 ? 's' : ''}`}>
-              ♥ {likeCount}
-            </span>
-          )}
-          {agg.climbedCount > 0 && (
+        {boulder.name && <span className="min-w-0 truncate font-bold text-neutral-900">{boulder.name}</span>}
+        {boulder.locations.map((loc) => {
+          const w = wallFor(loc)
+          return (
             <span
-              className="text-xs font-bold"
-              style={{ color: KBC.cyan }}
-              title={`Climbed ${agg.climbedCount} time${agg.climbedCount !== 1 ? 's' : ''}`}
+              key={loc}
+              title={loc}
+              className="shrink-0 rounded-md px-1.5 py-0.5 font-extrabold text-white"
+              style={{ background: w?.color ?? '#888' }}
             >
-              ✓ {agg.climbedCount}
+              {w?.short ?? loc}
             </span>
-          )}
-          {myLog && (
-            <span
-              className="rounded-full px-2 py-0.5 text-[10px] font-extrabold text-white"
-              style={{ background: myLog.type === 'ascent' ? KBC.green : KBC.orange }}
-            >
-              {myLog.type === 'ascent' ? '✓ Sent' : '△ Tried'}
-            </span>
-          )}
-        </div>
+          )
+        })}
+        {boulder.tapeColor && <span className="min-w-0 truncate text-neutral-700">{boulder.tapeColor} Tape</span>}
+        <span className="ml-auto" />
+        <GradeChip votes={gradeVotesMap} />
       </div>
 
-      <div className="mt-2 space-y-1">
-        <p className="flex gap-4 text-xs text-neutral-600">
-          <span>
-            <span className="font-bold text-neutral-400">Tape:</span> {boulder.tapeColor || '—'}
+      {/* Line 2: how it has gone, then the actions */}
+      <div className="mt-2 flex items-center gap-1.5">
+        {myLog && (
+          <span
+            className="rounded-full px-2 py-0.5 text-[10px] font-extrabold text-white"
+            style={{ background: myLog.type === 'ascent' ? KBC.green : KBC.orange }}
+          >
+            {myLog.type === 'ascent' ? '✓ Sent' : '△ Tried'}
           </span>
-          <span>
-            <span className="font-bold text-neutral-400">Grade:</span> {gradeLabel}
+        )}
+        {likeCount > 0 && (
+          <span className="text-xs font-bold text-[#e91e63]" title={`${likeCount} like${likeCount !== 1 ? 's' : ''}`}>
+            ♥ {likeCount}
           </span>
-        </p>
-        <GradeBar votes={gradeVotesMap} compact averageOnly />
-      </div>
-
-      {/* Row 4: actions */}
-      <div className="mt-1 flex justify-end gap-1.5">
+        )}
+        {agg.climbedCount > 0 && (
+          <span
+            className="text-xs font-bold"
+            style={{ color: KBC.cyan }}
+            title={`Climbed ${agg.climbedCount} time${agg.climbedCount !== 1 ? 's' : ''}`}
+          >
+            ✓ {agg.climbedCount}
+          </span>
+        )}
+        <span className="flex-1" />
         <button
           type="button"
           onClick={(e) => {

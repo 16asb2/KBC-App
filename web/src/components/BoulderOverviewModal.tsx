@@ -198,12 +198,6 @@ export function BoulderOverviewModal({
           </div>
         )}
 
-        {sortedBadges.length > 0 && (
-          <Section label="Community Badges">
-            <BadgeList badges={sortedBadges} />
-          </Section>
-        )}
-
         <Section label="Location">
           <WallTags locations={boulder.locations} />
         </Section>
@@ -211,6 +205,12 @@ export function BoulderOverviewModal({
         <Section label="Community Grade">
           <GradeBar votes={localGradeVotes} userUid={uid} onVote={handleGradeVote} interactive />
         </Section>
+
+        {sortedBadges.length > 0 && (
+          <Section label="Community Badges">
+            <BadgeList badges={sortedBadges} bullets />
+          </Section>
+        )}
 
         <Section label="Discussion">
           {loadingComments ? (

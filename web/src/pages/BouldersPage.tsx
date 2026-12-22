@@ -381,7 +381,9 @@ export function BouldersPage() {
           logs={logsByProblem[viewBoulder.internalId] ?? []}
           uid={userUid}
           userName={profile?.preferredName || user?.displayName || user?.email || 'Unknown'}
-          canEdit={privileged}
+          // Any member may edit a boulder's details. Every edit is in the
+          // activity log; removing a boulder and others' votes stays with admins.
+          canEdit
           canRemove={adminUser}
           onEdit={() => setFormMode({ type: 'edit', boulder: viewBoulder })}
           onClose={() => setViewBoulder(null)}

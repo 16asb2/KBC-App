@@ -17,13 +17,6 @@ export type GradeBarProps = {
   onVote?: (grade: number) => void // pass -1 to remove vote
   interactive?: boolean
   compact?: boolean
-  /**
-   * Show the community average and nothing else: the band it lands in keeps
-   * its colour, the others go grey, and one mark stands at the average. For
-   * the Boulders list, where nobody votes; a boulder's own page shows the full
-   * bar and takes votes.
-   */
-  averageOnly?: boolean
 }
 
 /**
@@ -34,20 +27,12 @@ export type GradeBarProps = {
  * in is the grade `gradeIndexFromPosition` reports, which is what keeps the
  * picture and the count telling the same story.
  */
-function Marker({ value, color, outlined = false }: { value: number; color: string; outlined?: boolean }) {
+function Marker({ value, color }: { value: number; color: string }) {
   const at = fractionForVote(value)
   return (
     <div className="pointer-events-none absolute inset-0 flex" style={{ top: -2, bottom: -2 }}>
       <div style={{ flex: Math.max(at, 0) }} />
-      <div
-        style={{
-          width: 4,
-          background: color,
-          borderRadius: 2,
-          // On its own the mark sits on any band, White included.
-          ...(outlined ? { boxShadow: '0 0 0 1px rgba(0,0,0,0.55)' } : {}),
-        }}
-      />
+      <div style={{ width: 4, background: color, borderRadius: 2 }} />
       <div style={{ flex: Math.max(1 - at, 0) }} />
     </div>
   )
@@ -59,7 +44,6 @@ export function GradeBar({
   onVote,
   interactive = false,
   compact = false,
-  averageOnly = false,
 }: GradeBarProps) {
   const barRef = useRef<HTMLDivElement>(null)
 
@@ -102,18 +86,14 @@ export function GradeBar({
           style={{ height: compact ? 18 : 28 }}
         >
           {GRADE_COLORS.map((color, i) => (
-            <div
-              key={i}
-              className="flex-1"
-              style={{ background: averageOnly && i !== avgGradeIndex ? '#ececec' : color }}
-            />
+            <div key={i} className="flex-1" style={{ background: color }} />
           ))}
         </div>
 
         {/* Solid yellow — community average */}
-        {avgPosition !== null && <Marker value={avgPosition} color="#FFE600" outlined={averageOnly} />}
+        {avgPosition !== null && <Marker value={avgPosition} color="#FFE600" />}
         {/* Teal green — this user's vote */}
-        {!averageOnly && userVote !== null && <Marker value={userVote} color="#00e676" />}
+        {userVote !== null && <Marker value={userVote} color="#00e676" />}
       </div>
 
       {!compact && (
@@ -155,5 +135,34 @@ export function GradeBar({
         </>
       )}
     </div>
+  )
+}
+
+/**
+ * The community grade as one small block: the band the average lands in, in
+ * that band's colour, with a mark where in the band the average sits. For the
+ * Boulders list, where nobody votes; a boulder's own page has the full bar.
+ * Grey and unmarked when nobody has voted.
+ */
+export function GradeChip({ votes }: { votes: Record<string, number> }) {
+  const avg = averageVotePosition(Object.values(votes))
+  if (avg === null) {
+    return <span title="Ungraded" className="inline-block h-[18px] w-11 shrink-0 rounded-md bg-neutral-200" />
+  }
+  const idx = gradeIndexFromPosition(avg)
+  // Where in its own band the average falls, 0–1.
+  const within = Math.min(Math.max(fractionForVote(avg) * GRADES.length - idx, 0), 1)
+  return (
+    <span
+      title={GRADES[idx]}
+      aria-label={`Grade ${GRADES[idx]}`}
+      className="relative inline-block h-[18px] w-11 shrink-0 rounded-md"
+      style={{ background: GRADE_COLORS[idx] }}
+    >
+      <span
+        className="absolute top-[-2px] bottom-[-2px] w-[3px] rounded-sm"
+        style={{ left: `calc(${within * 100}% - 1.5px)`, background: '#FFE600', boxShadow: '0 0 0 1px rgba(0,0,0,0.55)' }}
+      />
+    </span>
   )
 }
