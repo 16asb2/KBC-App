@@ -107,7 +107,6 @@ The `HoldIcon` component in `components/badge-icon.tsx` renders 40 different cli
 |---|---|
 | **Move `isAdmin` to Firestore?** | Currently hardcoded in `constants/admins.ts` — can't change without a rebuild. Plan is to add `isAdmin` field to member docs and bootstrap via Firebase Console. Needs to happen before wider distribution. |
 | **Calendar ACL management in-app?** | Write operations no longer require per-user calendar sharing (v0.5). Read access still requires the calendar to be publicly readable or individually shared. In-app ACL grant/revoke (tied to the supervisor toggle) would be a polish improvement but is no longer blocking. |
-| **Retire `/getAdminCalendarToken`** | Calendar reads and writes now go through the Worker's `/calendar` endpoint (see *Calendar through the Worker* below), but the old endpoint, which hands any signed-in member a write-capable admin Calendar token, is still served so copies of the app loaded before the switch keep showing the schedule. Until it is removed, the hole the switch closes stays open. Remove it, and redeploy the Worker, once open copies have updated — they check on every return to the foreground. |
 | **Private member details — phase 2** | `users/{uid}` no longer *needs* to hold anything private (see *Private member details* below), but nothing yet stops a client writing it there. Once `scripts/migrate-private-fields.mjs` has run and old app builds have aged out: add a rule refusing the private fields on `users/{uid}`, drop the legacy clause in `recordEmailIsCallers`, and drop the legacy email lookups in `services/profiles.ts` and `admin-web/`. |
 | **Join a legal-name claim to its old private record** | A name claim moves a membership but leaves the old record's contact details and waivers in `userPrivate/{oldUid}` (by design — a name proves nothing). The new record's `linkedFrom` points at it, but no screen offers an admin a one-click merge yet; it is a manual copy. |
 | **Punch pass vs membership model** | Both exist but the distinction isn't fully enforced in the UI. What exactly can punch pass holders do vs full members? |
@@ -278,7 +277,7 @@ Matching on a **legal name** is the member app's alone. It proves nothing — a 
 
 ## Calendar through the Worker (v0.12)
 
-Supersedes the token-handout design below, kept for its history.
+Supersedes the token-handout design below, kept for its history. The Worker's old `/getAdminCalendarToken` route, which handed the write-capable admin token to any signed-in member, stayed up for a few hours after the switch so open copies of the app could update, then was removed (2026-12-21).
 
 The app never holds a Google Calendar credential. `web/src/services/calendar.ts` sends one request per operation to the Worker's `POST /calendar` — `{ op, ...args }` with the member's Firebase ID token — and the Worker (`worker/src/calendarOps.ts`) runs it:
 
