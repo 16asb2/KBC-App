@@ -48,23 +48,19 @@ export function dateSectionLabel(iso: string): string {
   return relativeDayLabel(iso, { past: true }) ?? formatLongDateWithYear(iso)
 }
 
-export type ClimbListItem =
-  | { type: 'header'; key: string; label: string }
-  | { type: 'climb'; key: string; climb: PersonalClimb }
+/** A run of climbs under one heading: a day when sorted by date, otherwise one unlabelled run. */
+export type ClimbSection = { key: string; label: string | null; climbs: PersonalClimb[] }
 
-/** Groups a (pre-sorted) climb list into date-section headers + rows — only when sorted by date. */
-export function groupClimbsByDate(displayed: PersonalClimb[], sort: ClimbSort): ClimbListItem[] {
-  const byDate = sort === 'newest' || sort === 'oldest'
-  if (!byDate) return displayed.map((c) => ({ type: 'climb', key: c.id, climb: c }))
-  const items: ClimbListItem[] = []
-  let lastDateKey = ''
+/** Splits a (pre-sorted) climb list into one section per day — only when sorted by date. */
+export function groupClimbsByDay(displayed: PersonalClimb[], sort: ClimbSort): ClimbSection[] {
+  if (displayed.length === 0) return []
+  if (sort !== 'newest' && sort !== 'oldest') return [{ key: 'all', label: null, climbs: displayed }]
+  const sections: ClimbSection[] = []
   for (const climb of displayed) {
     const dateKey = climb.timestamp.slice(0, 10)
-    if (dateKey !== lastDateKey) {
-      items.push({ type: 'header', key: `h-${dateKey}`, label: dateSectionLabel(climb.timestamp) })
-      lastDateKey = dateKey
-    }
-    items.push({ type: 'climb', key: climb.id, climb })
+    const last = sections[sections.length - 1]
+    if (last && last.key === dateKey) last.climbs.push(climb)
+    else sections.push({ key: dateKey, label: dateSectionLabel(climb.timestamp), climbs: [climb] })
   }
-  return items
+  return sections
 }

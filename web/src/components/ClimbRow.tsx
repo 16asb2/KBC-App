@@ -1,74 +1,37 @@
-import { BadgeList } from '@/components/BadgeList'
-import { KBC } from '@/constants/theme'
-import { effortLabel } from '@/components/EffortBar'
-import { formatTimestamp } from '@/domain/climbLogFilter'
+import { BoulderLine } from '@/components/BoulderLine'
+import type { Boulder } from '@/services/boulders'
 import type { PersonalClimb } from '@/services/climblog'
 
-// Ported from mobile@1cdfada/app/(tabs)/climblog.tsx's ClimbRow. Long-press-to-delete
-// becomes a small delete button (no long-press affordance on web/desktop).
+// A Log Book entry: the boulder it was climbed on, drawn as the first line of
+// its card. Tap to edit the climb, ✕ to delete it. A climb whose boulder can't
+// be found (an old free-form entry) shows its own name instead.
 export function ClimbRow({
   climb,
+  boulder,
   onPress,
   onDelete,
 }: {
   climb: PersonalClimb
+  boulder: Boulder | undefined
   onPress: () => void
   onDelete: () => void
 }) {
-  const isSent = climb.type === 'ascent'
-
   return (
-    <div className="relative rounded-xl bg-white p-3 shadow-sm">
-      <button type="button" onClick={onPress} className="block w-full text-left">
-        <div className="flex items-center justify-end gap-2 pr-6">
-          <span className="shrink-0 text-xs text-neutral-400">
-            {formatTimestamp(climb.timestamp)}
-          </span>
-        </div>
-
-        <p className="mt-0.5 truncate font-bold text-neutral-900">{climb.name}</p>
-
-        <div className="mt-1 flex flex-wrap items-center gap-1.5">
-          <span
-            className="rounded-full px-2 py-0.5 text-[10px] font-extrabold text-white"
-            style={{ background: isSent ? KBC.green : KBC.orange }}
-          >
-            {isSent ? '✓ Sent' : '△ Tried'}
-          </span>
-          {climb.personalGrade && (
-            <span className="rounded-full bg-neutral-100 px-2 py-0.5 text-[10px] font-bold text-neutral-600">
-              {climb.personalGrade}
-            </span>
-          )}
-          {climb.effort !== '' && climb.effort !== null && climb.effort !== undefined && (
-            <span className="rounded-full bg-neutral-500 px-2 py-0.5 text-[10px] font-bold text-white">
-              {effortLabel(climb.effort)}
-            </span>
-          )}
-          {climb.project && (
-            <span className="text-xs font-bold" style={{ color: KBC.purple }}>
-              🏔 Project
-            </span>
-          )}
-        </div>
-
-        {climb.badges && climb.badges.length > 0 && (
-          <div className="mt-1">
-            <BadgeList badges={climb.badges.map((badge) => ({ badge }))} />
-          </div>
-        )}
-
-        {climb.comment && (
-          <p className="mt-1 line-clamp-2 text-sm text-neutral-500">{climb.comment}</p>
+    <div className="flex items-center gap-2 px-3 py-2.5">
+      <button type="button" onClick={onPress} className="min-w-0 flex-1 text-left">
+        {boulder ? (
+          <BoulderLine boulder={boulder} />
+        ) : (
+          <p className="truncate text-sm font-bold text-neutral-900">{climb.name || 'Climb'}</p>
         )}
       </button>
-
       <button
         type="button"
+        aria-label="Delete this climb"
         onClick={() => {
           if (window.confirm('Remove this climb from your logbook?')) onDelete()
         }}
-        className="absolute top-3 right-3 text-sm text-neutral-300 hover:text-red-500"
+        className="shrink-0 text-sm text-neutral-300 hover:text-red-500"
       >
         ✕
       </button>

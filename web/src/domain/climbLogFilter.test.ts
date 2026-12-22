@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { climbFilterCount, DEFAULT_CLIMB_FILTER, filterAndSortClimbs, groupClimbsByDate } from './climbLogFilter'
+import { climbFilterCount, DEFAULT_CLIMB_FILTER, filterAndSortClimbs, groupClimbsByDay } from './climbLogFilter'
 import type { PersonalClimb } from '@/services/climblog'
 
 function climb(overrides: Partial<PersonalClimb>): PersonalClimb {
@@ -58,21 +58,25 @@ describe('filterAndSortClimbs', () => {
   })
 })
 
-describe('groupClimbsByDate', () => {
-  it('inserts a header per distinct date when sorted by date', () => {
+describe('groupClimbsByDay', () => {
+  it('makes one section per day when sorted by date, in order', () => {
     const climbs = [
       climb({ id: 'a', timestamp: '2026-06-02T10:00:00.000Z' }),
       climb({ id: 'b', timestamp: '2026-06-01T10:00:00.000Z' }),
       climb({ id: 'c', timestamp: '2026-06-01T09:00:00.000Z' }),
     ]
-    const items = groupClimbsByDate(climbs, 'newest')
-    expect(items.filter((i) => i.type === 'header')).toHaveLength(2)
-    expect(items).toHaveLength(5) // 2 headers + 3 climbs
+    const sections = groupClimbsByDay(climbs, 'newest')
+    expect(sections.map((s) => s.climbs.map((c) => c.id))).toEqual([['a'], ['b', 'c']])
+    expect(sections.every((s) => s.label)).toBe(true)
   })
 
-  it('has no headers when sorted by name', () => {
-    const climbs = [climb({ id: 'a' }), climb({ id: 'b' })]
-    const items = groupClimbsByDate(climbs, 'name-az')
-    expect(items.every((i) => i.type === 'climb')).toBe(true)
+  it('keeps one unlabelled section when sorted by name', () => {
+    const sections = groupClimbsByDay([climb({ id: 'a' }), climb({ id: 'b' })], 'name-az')
+    expect(sections).toHaveLength(1)
+    expect(sections[0].label).toBeNull()
+  })
+
+  it('has no sections for no climbs', () => {
+    expect(groupClimbsByDay([], 'newest')).toEqual([])
   })
 })
