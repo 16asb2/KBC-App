@@ -54,8 +54,10 @@ export function BoulderFormModal({
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  // One wall per boulder: picking a wall replaces the last, and picking it
+  // again clears it. Boulders saved with two before this keep them until edited.
   function toggleLocation(loc: string) {
-    setLocations((prev) => (prev.includes(loc) ? prev.filter((l) => l !== loc) : [...prev, loc]))
+    setLocations((prev) => (prev.includes(loc) ? [] : [loc]))
   }
 
   async function handleDeleteVote(isSetterVote: boolean, voteUid?: string) {

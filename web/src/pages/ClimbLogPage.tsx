@@ -5,7 +5,8 @@ import { ClimbRow } from '@/components/ClimbRow'
 import { LogClimbModal } from '@/components/LogClimbModal'
 import { KBC } from '@/constants/theme'
 import { useAuth } from '@/context/AuthContext'
-import { climbFilterCount, DEFAULT_CLIMB_FILTER, filterAndSortClimbs, groupClimbsByDate, type ClimbFilter, type ClimbSort } from '@/domain/climbLogFilter'
+import { climbFilterCount, DEFAULT_CLIMB_FILTER, filterAndSortClimbs, groupClimbsByDay, type ClimbFilter, type ClimbSort } from '@/domain/climbLogFilter'
+import { getBouldersByInternalId, type Boulder } from '@/services/boulders'
 import { deleteClimb, getMyLogs, type PersonalClimb } from '@/services/climblog'
 
 const SORT_OPTIONS: { key: ClimbSort; label: string }[] = [
@@ -24,6 +25,8 @@ export function ClimbLogPage() {
   const uid = user?.uid ?? ''
 
   const [climbs, setClimbs] = useState<PersonalClimb[]>([])
+  // The boulder each climb was on, keyed by its problemInternalId.
+  const [boulders, setBoulders] = useState<Record<string, Boulder>>({})
   const [loading, setLoading] = useState(true)
   const [editingClimb, setEditingClimb] = useState<PersonalClimb | null>(null)
   const [filter, setFilter] = useState<ClimbFilter>(DEFAULT_CLIMB_FILTER)
@@ -34,7 +37,9 @@ export function ClimbLogPage() {
     if (!uid) return
     setLoading(true)
     try {
-      setClimbs(await getMyLogs(uid))
+      const logs = await getMyLogs(uid)
+      setClimbs(logs)
+      setBoulders(await getBouldersByInternalId(logs.map((l) => l.problemInternalId || l.boulderId)))
     } catch (e) {
       console.warn('Failed to load climb log:', e)
     } finally {
@@ -62,7 +67,7 @@ export function ClimbLogPage() {
   }
 
   const displayed = useMemo(() => filterAndSortClimbs(climbs, filter), [climbs, filter])
-  const listItems = useMemo(() => groupClimbsByDate(displayed, filter.sort), [displayed, filter.sort])
+  const sections = useMemo(() => groupClimbsByDay(displayed, filter.sort), [displayed, filter.sort])
   const fc = climbFilterCount(filter)
 
   if (loading) {
@@ -109,28 +114,32 @@ export function ClimbLogPage() {
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
-        {listItems.length === 0 ? (
+        {sections.length === 0 ? (
           <div className="pt-10 text-center">
             <p className="text-4xl">🧗</p>
             <p className="mt-2 font-bold text-neutral-600">No climbs logged yet</p>
             <p className="mt-1 text-sm text-neutral-400">Log a climb from a boulder in the Boulders tab</p>
           </div>
         ) : (
-          <div className="space-y-2">
-            {listItems.map((item) =>
-              item.type === 'header' ? (
-                <p key={item.key} className="pt-2 pb-1 text-xs font-bold tracking-wide text-neutral-400 uppercase first:pt-0">
-                  {item.label}
-                </p>
-              ) : (
-                <ClimbRow
-                  key={item.key}
-                  climb={item.climb}
-                  onPress={() => setEditingClimb(item.climb)}
-                  onDelete={() => void handleDelete(item.climb)}
-                />
-              ),
-            )}
+          <div className="space-y-4">
+            {sections.map((section) => (
+              <section key={section.key}>
+                {section.label && (
+                  <p className="pb-1.5 text-xs font-bold tracking-wide text-neutral-400 uppercase">{section.label}</p>
+                )}
+                <div className="divide-y divide-neutral-100 overflow-hidden rounded-xl bg-white shadow-sm">
+                  {section.climbs.map((climb) => (
+                    <ClimbRow
+                      key={climb.id}
+                      climb={climb}
+                      boulder={boulders[climb.problemInternalId || climb.boulderId]}
+                      onPress={() => setEditingClimb(climb)}
+                      onDelete={() => void handleDelete(climb)}
+                    />
+                  ))}
+                </div>
+              </section>
+            ))}
           </div>
         )}
       </div>

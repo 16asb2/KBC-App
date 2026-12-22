@@ -216,6 +216,39 @@ export async function getBouldersForSeason(seasonId: string): Promise<Boulder[]>
 }
 
 /**
+ * The boulders a set of climbs were logged on, keyed by the id each climb
+ * holds (`problemInternalId`). Only those boulders are read, in batches of 30
+ * (Firestore's limit for an `in` query), so the Log Book does not download
+ * whole seasons. A boulder from before `internalId` existed is keyed by its
+ * document id, so whatever the batches miss is tried by id. Removed boulders
+ * are included: a climb on one is still a climb.
+ */
+export async function getBouldersByInternalId(ids: readonly string[]): Promise<Record<string, Boulder>> {
+  const wanted = [...new Set(ids.filter(Boolean))]
+  const found: Record<string, Boulder> = {}
+  for (let i = 0; i < wanted.length; i += 30) {
+    const snap = await getDocs(query(collection(db, 'boulders'), where('internalId', 'in', wanted.slice(i, i + 30))))
+    for (const d of snap.docs) {
+      const b = docToBoulder(d.id, d.data())
+      found[b.internalId] = b
+    }
+  }
+  await Promise.all(
+    wanted
+      .filter((id) => !found[id])
+      .map(async (id) => {
+        try {
+          const snap = await getDoc(doc(db, 'boulders', id))
+          if (snap.exists()) found[id] = docToBoulder(snap.id, snap.data())
+        } catch {
+          // Not a document id either: the boulder is gone.
+        }
+      }),
+  )
+  return found
+}
+
+/**
  * Whether a live boulder other than `exceptId` already has this number in the
  * season. Asked just before saving, because the list the form was opened with
  * may be out of date. Two equality filters need no composite index.

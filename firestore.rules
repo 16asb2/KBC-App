@@ -139,8 +139,8 @@ service cloud.firestore {
     // here, since every edit is in the activity log. Creating and removing a
     // boulder, and other people's likes and votes, stay out of reach. Only the
     // fields being changed are checked, so a boulder already holding an odd
-    // value elsewhere can still be edited. Walls must be ones in
-    // web/src/domain/walls.ts.
+    // value elsewhere can still be edited. A boulder is on at most one wall,
+    // one of those in web/src/domain/walls.ts.
     function onlyChangesBoulderDetails() {
       let changed = request.resource.data.diff(resource.data).affectedKeys();
       let b = request.resource.data;
@@ -153,7 +153,7 @@ service cloud.firestore {
           (b.tapeColor is string && b.tapeColor.size() > 0 && b.tapeColor.size() <= 40)) &&
         (!changed.hasAny(['setter']) || (b.setter is string && b.setter.size() <= 100)) &&
         (!changed.hasAny(['locations']) ||
-          (b.locations is list && b.locations.size() <= 6 &&
+          (b.locations is list && b.locations.size() <= 1 &&
            b.locations.hasOnly(['Yellow Wall', 'Blue Wall', 'Green Wall',
                                 'Cave Left', 'Cave Middle', 'Cave Right']))) &&
         (!changed.hasAny(['setterGradeVote']) ||

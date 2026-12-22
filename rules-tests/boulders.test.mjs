@@ -119,7 +119,7 @@ test("a member can edit a boulder's details, as the edit form saves them", async
       number: 7,
       tapeColor: 'Blue',
       setter: 'Jane',
-      locations: ['Cave Left', 'Blue Wall'],
+      locations: ['Cave Left'],
       setterGradeVote: 1.5,
       setterBadges: ['Crimps'],
       // The form sends fields it did not change too; those are not checked.
@@ -142,6 +142,7 @@ test("a member's boulder edit must stay in bounds", async () => {
     { tapeColor: 'x'.repeat(41) },
     { setter: 'x'.repeat(101) },
     { locations: ['Roof'] },
+    { locations: ['Cave Left', 'Blue Wall'] },
     { locations: 'Cave Left' },
     { setterGradeVote: 9 },
     { setterBadges: 'Crimps' },

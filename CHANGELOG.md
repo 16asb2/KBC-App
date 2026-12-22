@@ -4,6 +4,13 @@ All notable changes to KBC Scheduler are documented here.
 
 ---
 
+## [Unreleased] — 2026-12-22, Log Book by day, one wall per boulder
+
+### Changed
+- **The Log Book is grouped by day,** one box per day, and each climb shows as its boulder's card line: number, name, wall, tape and grade. Tap it to edit the climb, ✕ to delete it.
+- **A boulder is on one wall.** Picking a wall replaces the last one. Boulders saved with two keep them until edited.
+- **Boulder cards read *Tape: Black*,** with the label first again.
+
 ## [Unreleased] — 2026-12-22, one-line boulder cards, open editing
 
 ### Changed

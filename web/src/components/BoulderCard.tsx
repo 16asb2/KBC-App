@@ -1,8 +1,7 @@
 import { useMemo } from 'react'
 import { KBC } from '@/constants/theme'
-import { GradeChip } from '@/components/GradeBar'
+import { BoulderLine } from '@/components/BoulderLine'
 import { computeAggregates, getPersonalStatus } from '@/domain/climbAggregates'
-import { wallFor } from '@/domain/walls'
 import type { Boulder } from '@/services/boulders'
 import type { PersonalClimb } from '@/services/climblog'
 
@@ -36,14 +35,6 @@ export function BoulderCard({
   )
   const myLog = useMemo(() => getPersonalStatus(logs, uid), [logs, uid])
 
-  const gradeVotesMap = useMemo(() => {
-    const gv: Record<string, number> = { ...boulder.gradeVotes }
-    if (boulder.setterGradeVote !== null && boulder.setterGradeVote !== undefined) {
-      gv['__setter'] = boulder.setterGradeVote
-    }
-    return gv
-  }, [boulder.gradeVotes, boulder.setterGradeVote])
-
   function stop(e: React.MouseEvent) {
     e.stopPropagation()
   }
@@ -66,29 +57,7 @@ export function BoulderCard({
       }}
       className="w-full cursor-pointer rounded-2xl bg-white p-4 text-left shadow-sm"
     >
-      {/* Line 1: number, name, walls, tape, grade. One size throughout. */}
-      <div className="flex min-w-0 items-center gap-2 text-sm">
-        <span className="shrink-0 rounded-md bg-neutral-100 px-1.5 py-0.5 font-extrabold text-neutral-700">
-          #{boulder.number}
-        </span>
-        {boulder.name && <span className="min-w-0 truncate font-bold text-neutral-900">{boulder.name}</span>}
-        {boulder.locations.map((loc) => {
-          const w = wallFor(loc)
-          return (
-            <span
-              key={loc}
-              title={loc}
-              className="shrink-0 rounded-md px-1.5 py-0.5 font-extrabold text-white"
-              style={{ background: w?.color ?? '#888' }}
-            >
-              {w?.short ?? loc}
-            </span>
-          )
-        })}
-        {boulder.tapeColor && <span className="min-w-0 truncate text-neutral-700">{boulder.tapeColor} Tape</span>}
-        <span className="ml-auto" />
-        <GradeChip votes={gradeVotesMap} />
-      </div>
+      <BoulderLine boulder={boulder} />
 
       {/* Line 2: how it has gone, then the actions */}
       <div className="mt-2 flex items-center gap-1.5">
