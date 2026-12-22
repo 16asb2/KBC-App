@@ -1,19 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { BadgeIcon } from '@/components/BadgeIcon'
 import { GradeBar } from '@/components/GradeBar'
-import { GymMap } from '@/components/GymMap'
-import { StarRating } from '@/components/StarRating'
+import { WallTags } from '@/components/WallButtons'
 import { KBC } from '@/constants/theme'
-import { addComment, deleteComment, getBoulderPhoto, getComments, type Boulder, type BoulderComment } from '@/services/boulders'
+import { addComment, deleteComment, getComments, type Boulder, type BoulderComment } from '@/services/boulders'
 import type { PersonalClimb } from '@/services/climblog'
 import { formatMonthDay, formatShortDate } from '@/utils/datetime'
 
 // Ported from mobile@1cdfada/app/(tabs)/boulders.tsx's BoulderOverviewModal, rendered
 // full-screen instead of as a bottom sheet (there's more content here than
-// fits a sheet comfortably). Not ported: the pinch-zoom full-screen photo
-// viewer (plain click-to-enlarge instead) and the interactive GymMap for
-// the read-only Location display (shown as a plain chip list — it wasn't
-// interactive in mobile's overview either, just a visual).
+// fits a sheet comfortably). Boulders no longer have a photo, and a member's
+// private star rating is gone, so neither is shown here.
 export function BoulderOverviewModal({
   boulder,
   logs,
@@ -30,8 +27,6 @@ export function BoulderOverviewModal({
   onToggleProject,
   onLog,
   onVoteGrade,
-  myRating,
-  onRate,
 }: {
   boulder: Boulder
   logs: PersonalClimb[]
@@ -48,9 +43,6 @@ export function BoulderOverviewModal({
   onToggleProject: () => void
   onLog: () => void
   onVoteGrade: (grade: number) => void
-  /** This member's own 1–3 star rating, or null. Nobody else ever sees it. */
-  myRating: number | null
-  onRate: (stars: number) => void
 }) {
   const [localGradeVotes, setLocalGradeVotes] = useState<Record<string, number>>({})
   const voteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -106,25 +98,7 @@ export function BoulderOverviewModal({
   const [commentText, setCommentText] = useState('')
   const [loadingComments, setLoadingComments] = useState(true)
   const [postingComment, setPostingComment] = useState(false)
-  const [showFullPhoto, setShowFullPhoto] = useState(false)
-  // The picture is not on the boulder document — it is fetched here, by the one
-  // screen that shows it, so the list does not pay for it. See
-  // services/photoStore.ts.
-  const [photo, setPhoto] = useState('')
   const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    if (!boulder.hasPhoto) return
-    let cancelled = false
-    getBoulderPhoto(boulder.id)
-      .then((p) => {
-        if (!cancelled) setPhoto(p)
-      })
-      .catch(() => {})
-    return () => {
-      cancelled = true
-    }
-  }, [boulder.id, boulder.hasPhoto])
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -173,18 +147,6 @@ export function BoulderOverviewModal({
           </button>
         )}
       </div>
-
-      {boulder.hasPhoto &&
-        // The list icon is not used as a placeholder here: it is now a
-        // separately chosen crop, often of a different picture entirely, so
-        // showing it while the photo loads would promise the wrong image.
-        (photo ? (
-          <button type="button" onClick={() => setShowFullPhoto(true)} className="block w-full">
-            <img src={photo} alt="" className="max-h-80 w-full object-cover" />
-          </button>
-        ) : (
-          <div className="h-40 w-full animate-pulse bg-neutral-100" />
-        ))}
 
       <div className="mx-auto max-w-2xl space-y-4 p-5 pb-16">
         <div className="flex items-start gap-2.5">
@@ -236,10 +198,6 @@ export function BoulderOverviewModal({
           </div>
         )}
 
-        <Section label="My Rating">
-          <StarRating value={myRating} onChange={onRate} emptyHint="Tap to rate — private to you" />
-        </Section>
-
         {sortedBadges.length > 0 && (
           <Section label="Community Badges">
             <div className="flex flex-wrap gap-1">
@@ -251,20 +209,7 @@ export function BoulderOverviewModal({
         )}
 
         <Section label="Location">
-          {/* The floor plan used to appear only when adding or editing a
-              boulder, which is the one time you already know where it is. */}
-          {boulder.locations.length > 0 && <GymMap selected={boulder.locations} />}
-          <div className="flex flex-wrap gap-1.5">
-            {boulder.locations.length === 0 ? (
-              <span className="text-sm text-neutral-400">—</span>
-            ) : (
-              boulder.locations.map((loc) => (
-                <span key={loc} className="rounded-full px-2.5 py-1 text-xs font-bold" style={{ background: `${KBC.cyan}18`, color: KBC.cyan }}>
-                  {loc}
-                </span>
-              ))
-            )}
-          </div>
+          <WallTags locations={boulder.locations} />
         </Section>
 
         <Section label="Community Grade">
@@ -362,15 +307,6 @@ export function BoulderOverviewModal({
         )}
       </div>
 
-      {photo && showFullPhoto && (
-        <button
-          type="button"
-          onClick={() => setShowFullPhoto(false)}
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/90 p-4"
-        >
-          <img src={photo} alt="" className="max-h-full max-w-full object-contain" />
-        </button>
-      )}
     </div>
   )
 }

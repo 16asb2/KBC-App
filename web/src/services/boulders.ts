@@ -20,7 +20,6 @@ import { GRADE_BAND_COUNT, averageGradeIndex } from '@/domain/gradeVote'
 import { generateId } from '@/utils/id'
 import { logActivity } from '@/services/activityLog'
 import { currentName } from '@/services/currentName'
-import { deletePhoto, readPhoto, writePhoto } from '@/services/photoStore'
 
 // Same `boulders/{id}`, `boulders/{id}/comments/{id}`, `boulderSeasons/{id}`,
 // `boulderConfig/main`, and `userBoulderData/{uid}` documents mobile/'s
@@ -33,8 +32,7 @@ import { deletePhoto, readPhoto, writePhoto } from '@/services/photoStore'
 // objects can be passed straight through to setDoc/updateDoc/addDoc below;
 // there's no JSON.stringify convention to preserve in this collection.
 
-export const LOCATIONS = ['Cave Right', 'Cave Middle', 'Cave Left', 'Green Wall', 'Blue Wall', 'Yellow Wall'] as const
-export type Location = (typeof LOCATIONS)[number]
+export { LOCATIONS, type Location } from '@/domain/walls'
 
 export const GRADES = ['White', 'Blue', 'Purple', 'Pink', 'Black'] as const
 
@@ -111,13 +109,12 @@ export type Boulder = {
   createdByUid: string // uid of the member who added this boulder
   createdAt: string
   updatedAt: string
-  locations: string[] // wall sections (Cave Right, etc.)
-  // The full picture is deliberately NOT here — it lives in
-  // `boulders/{id}/media/main` and is fetched by `getBoulderPhoto()` when the
-  // overview opens. It used to be a field, and so was downloaded by every read
-  // of this collection. See services/photoStore.ts.
-  thumb: string // small square JPEG data URI derived from the photo; '' = none. Drawn as the card's round icon.
-  hasPhoto: boolean // whether a full picture exists to fetch
+  locations: string[] // wall ids from domain/walls.ts (Cave Right, etc.)
+  // Boulders have no pictures any more. They had a photo (in
+  // `boulders/{id}/media/main`) and a list icon (a base64 `thumb` field, so
+  // downloaded with every read of this collection); both were removed and
+  // scripts/clear-boulder-pictures.mjs deleted the stored ones. Old documents
+  // may still carry `thumb`/`hasPhoto` until it runs; nothing reads them.
   removed: boolean
   likes: string[] // UIDs of users who liked this boulder
   setterGradeVote: number | null // setter's initial grade vote (stored on boulder, not a log)
@@ -144,24 +141,6 @@ export type BoulderComment = {
  */
 export function avgGrade(votes: Record<string, number>): number | null {
   return averageGradeIndex(Object.values(votes))
-}
-
-// ─── Tape Color Pool ─────────────────────────────────────────────────────────
-
-export async function getTapeColorPool(): Promise<string[]> {
-  try {
-    const snap = await getDoc(doc(db, 'boulderConfig', 'main'))
-    if (!snap.exists()) return []
-    const tapeColors = snap.data().tapeColors
-    return Array.isArray(tapeColors) ? (tapeColors as string[]).filter(Boolean) : []
-  } catch {
-    return []
-  }
-}
-
-export async function saveTapeColorPool(colors: string[]): Promise<void> {
-  await setDoc(doc(db, 'boulderConfig', 'main'), { tapeColors: colors }, { merge: true })
-  void logActivity({ action: 'Changed the tape colours', detail: colors.join(', ') })
 }
 
 // ─── Seasons ──────────────────────────────────────────────────────────────────
@@ -203,11 +182,6 @@ function docToBoulder(id: string, d: Record<string, unknown>): Boulder {
     createdAt: (d.createdAt as string) ?? '',
     updatedAt: (d.updatedAt as string) ?? '',
     locations: Array.isArray(d.locations) ? (d.locations as string[]) : [],
-    thumb: (d.thumb as string) ?? '',
-    // Trust the explicit flag where it exists. Infer it otherwise: `thumb` is
-    // derived from a picture so implies one, and `photo` is the legacy field,
-    // still set on any boulder scripts/migrate-photos.mjs has not moved yet.
-    hasPhoto: typeof d.hasPhoto === 'boolean' ? d.hasPhoto : Boolean(d.thumb || d.photo),
     removed: (d.removed as boolean) ?? false,
     likes: Array.isArray(d.likes) ? (d.likes as string[]) : [],
     setterGradeVote: typeof d.setterGradeVote === 'number' ? d.setterGradeVote : null,
@@ -242,31 +216,29 @@ export async function getBouldersForSeason(seasonId: string): Promise<Boulder[]>
     .sort((a, b) => a.number - b.number)
 }
 
-export async function getNextBoulderNumber(seasonId: string): Promise<number> {
-  const snap = await getDocs(query(collection(db, 'boulders'), where('seasonId', '==', seasonId)))
-  const nums = snap.docs.map((d) => (d.data().number as number) ?? 0)
-  return nums.length ? Math.max(...nums) + 1 : 1
+/**
+ * Whether a live boulder other than `exceptId` already has this number in the
+ * season. Asked just before saving, because the list the form was opened with
+ * may be out of date. Two equality filters need no composite index.
+ */
+export async function isBoulderNumberTaken(seasonId: string, number: number, exceptId?: string): Promise<boolean> {
+  const snap = await getDocs(
+    query(collection(db, 'boulders'), where('seasonId', '==', seasonId), where('number', '==', number)),
+  )
+  return snap.docs.some((d) => d.id !== exceptId && !d.data().removed)
 }
 
-/**
- * Create a boulder. `photo` is stored separately from the document — see
- * `services/photoStore.ts` — so it is passed alongside rather than within.
- */
 export async function createBoulder(
-  data: Omit<Boulder, 'id' | 'internalId' | 'local' | 'area' | 'permissions' | 'hasPhoto'>,
-  photo = '',
+  data: Omit<Boulder, 'id' | 'internalId' | 'local' | 'area' | 'permissions'>,
 ): Promise<Boulder> {
-  const { ...fields } = data
   const full = {
-    ...fields,
-    hasPhoto: Boolean(photo),
+    ...data,
     internalId: generateId(),
     local: 'KBC',
     area: 'Boulders',
     permissions: { view: 'members' as const, edit: 'admin' as const },
   }
   const ref = await addDoc(collection(db, 'boulders'), full)
-  if (photo) await writePhoto('boulders', ref.id, photo)
   void logActivity({ action: 'Added a boulder', target: boulderLabel(full) })
   return docToBoulder(ref.id, full)
 }
@@ -294,42 +266,12 @@ export async function updateBoulder(id: string, updates: Partial<Omit<Boulder, '
   if (activity) void logActivity({ ...activity, target: boulderLabel(before) })
 }
 
-/** The boulder's full picture, fetched only when something is about to show it. */
-export async function getBoulderPhoto(boulderId: string): Promise<string> {
-  return readPhoto('boulders', boulderId)
-}
-
-/**
- * Store or clear the boulder's full picture. Admin/supervisor only, per the rules.
- *
- * Also maintains `hasPhoto` on the boulder itself, because that flag is the
- * only thing telling the overview whether a fetch is worth making — and a flag
- * kept in step by its callers rather than by the write it describes is a flag
- * that eventually lies.
- */
-export async function setBoulderPhoto(boulderId: string, photo: string): Promise<void> {
-  await writePhoto('boulders', boulderId, photo)
-  await updateDoc(doc(db, 'boulders', boulderId), { hasPhoto: Boolean(photo) })
-  void peekBoulder(boulderId).then((b) =>
-    logActivity({
-      action: photo ? 'Changed a boulder photo' : 'Removed a boulder photo',
-      target: boulderLabel(b),
-    }),
-  )
-}
-
-/**
- * Soft-delete. The picture goes with it: `removed` boulders are filtered out of
- * every read, so nothing would ever fetch the media document again, and a
- * subcollection is not removed by deleting its parent even when that day comes.
- */
+/** Soft-delete: `removed` boulders are filtered out of every read. */
 export async function removeBoulder(id: string): Promise<void> {
   await updateDoc(doc(db, 'boulders', id), {
     removed: true,
-    hasPhoto: false,
     updatedAt: new Date().toISOString(),
   })
-  await deletePhoto('boulders', id)
   void peekBoulder(id).then((b) =>
     logActivity({ action: 'Removed a boulder', target: boulderLabel(b) }),
   )
@@ -376,36 +318,25 @@ export async function setGradeVote(id: string, voterUid: string, grade: number |
 }
 
 /**
- * A member's own boulder data — their projects and their star ratings.
+ * A member's own boulder data: their projects.
  *
  * `userBoulderData/{uid}` is readable and writable by its owner and by nobody
- * else (`firestore.rules`), which is the whole point for `ratings`: a star
- * rating is a private note to yourself, not a score the gym publishes. It used
- * to live in a `qualityVotes` map on the boulder itself, where every member
- * could read every other member's vote and the average was printed on the
- * card. That community rating is gone; this replaced it.
+ * else (`firestore.rules`). It also held a `ratings` map, each member's private
+ * 1–3 stars per boulder, until the rating was removed from the app;
+ * scripts/clear-boulder-pictures.mjs deleted the stored ones.
  */
 export type UserBoulderData = {
   projectIds: string[]
-  /** key = Boulder.internalId, value = 1–3 stars. Absent = not rated. */
-  ratings: Record<string, number>
 }
 
-const EMPTY_USER_BOULDER_DATA: UserBoulderData = { projectIds: [], ratings: {} }
+const EMPTY_USER_BOULDER_DATA: UserBoulderData = { projectIds: [] }
 
 export async function getUserBoulderData(uid: string): Promise<UserBoulderData> {
   try {
     const snap = await getDoc(doc(db, 'userBoulderData', uid))
     if (!snap.exists()) return EMPTY_USER_BOULDER_DATA
     const d = snap.data()
-    const ratings = d.ratings
-    return {
-      projectIds: Array.isArray(d.projectIds) ? (d.projectIds as string[]) : [],
-      ratings:
-        typeof ratings === 'object' && ratings !== null && !Array.isArray(ratings)
-          ? (ratings as Record<string, number>)
-          : {},
-    }
+    return { projectIds: Array.isArray(d.projectIds) ? (d.projectIds as string[]) : [] }
   } catch {
     return EMPTY_USER_BOULDER_DATA
   }
@@ -414,31 +345,15 @@ export async function getUserBoulderData(uid: string): Promise<UserBoulderData> 
 /**
  * Replace this member's project list.
  *
- * Takes the whole list, and so does `saveBoulderRatings` below. Both used to
- * read the document, edit one entry and write it back, which loses an edit
- * whenever two land close together: mark a project and rate a boulder in quick
- * succession and the second read still sees the state from before the first
- * write. The caller already holds the current value in component state — that
- * is the copy edits are applied to in order — so it passes the result and
- * these just store it.
- *
- * The two fields are written separately with `merge`, so a projects write and
- * a ratings write never overwrite each other's field.
+ * Takes the whole list. It used to read the document, edit one entry and write
+ * it back, which loses an edit whenever two land close together. The caller
+ * already holds the current value in component state, the copy edits are
+ * applied to in order, so it passes the result and this just stores it.
+ * `merge` leaves any other field on the document alone.
  */
 export async function saveBoulderProjects(uid: string, projectIds: string[]): Promise<void> {
   await setDoc(doc(db, 'userBoulderData', uid), { projectIds }, { merge: true })
   void logActivity({ action: 'Changed their boulder projects' })
-}
-
-/** Replace this member's ratings map: key = Boulder.internalId, value = 1–3. */
-export async function saveBoulderRatings(uid: string, ratings: Record<string, number>): Promise<void> {
-  // The map is written whole rather than as a `ratings.<id>` field path: an
-  // internalId is generated, and a field path containing a '.' would address a
-  // nested map instead of the key it looks like.
-  await setDoc(doc(db, 'userBoulderData', uid), { ratings }, { merge: true })
-  // A rating is a private note to oneself, so which boulder and how many stars
-  // are left out.
-  void logActivity({ action: 'Changed a boulder rating', detail: 'private' })
 }
 
 // ─── Comments ─────────────────────────────────────────────────────────────────

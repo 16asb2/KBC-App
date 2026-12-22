@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { BoulderCard } from '@/components/BoulderCard'
 import { BoulderFilterModal } from '@/components/BoulderFilterModal'
 import { BoulderFormModal, type BoulderFormMode } from '@/components/BoulderFormModal'
@@ -11,16 +11,13 @@ import { useAuth } from '@/context/AuthContext'
 import { useProfile } from '@/context/ProfileContext'
 import { computeAggregates } from '@/domain/climbAggregates'
 import { boulderFilterCount, compareByGrade, DEFAULT_BOULDER_FILTER, loadSavedBoulderFilters, matchesGradeFilter, popularityScore, saveBoulderFilters, type BoulderFilterState, type SortDir, type SortKey } from '@/domain/boulderFilters'
+import { nextBoulderNumber } from '@/domain/boulderNumber'
 import { isAdmin, isPrivileged } from '@/domain/roles'
 import {
   getBouldersForSeason,
-  getNextBoulderNumber,
   getSeasons,
-  getTapeColorPool,
   getUserBoulderData,
-  saveTapeColorPool,
   saveBoulderProjects,
-  saveBoulderRatings,
   setGradeVote,
   toggleLike,
   type Boulder,
@@ -46,7 +43,6 @@ export function BouldersPage() {
   const privileged = isPrivileged(user?.email ?? null, profile)
   const adminUser = isAdmin(user?.email, profile?.isAdmin)
   const userUid = user?.uid ?? ''
-  const defaultSetter = profile?.preferredName || user?.displayName || ''
 
   const [seasons, setSeasons] = useState<BoulderSeason[]>([])
   const [selectedSeason, setSelectedSeason] = useState<BoulderSeason | null>(null)
@@ -61,24 +57,13 @@ export function BouldersPage() {
   const [sortKey, setSortKey] = useState<SortKey>('number')
   const [sortDir, setSortDir] = useState<SortDir>('desc')
   const [logBoulder, setLogBoulder] = useState<Boulder | null>(null)
-  const [tapeColorPool, setTapeColorPool] = useState<string[]>([])
   const [viewBoulder, setViewBoulder] = useState<Boulder | null>(null)
   const [myProjects, setMyProjects] = useState<Set<string>>(new Set())
-  // Keyed by Boulder.internalId. Private to this member — see
-  // services/boulders.ts's UserBoulderData.
-  const [myRatings, setMyRatings] = useState<Record<string, number>>({})
-  const ratingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const pendingRatingsRef = useRef<Record<string, number> | null>(null)
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setFilters(loadSavedBoulderFilters())
-    getTapeColorPool().then(setTapeColorPool)
-    if (userUid)
-      getUserBoulderData(userUid).then((d) => {
-        setMyProjects(new Set(d.projectIds))
-        setMyRatings(d.ratings)
-      })
+    if (userUid) getUserBoulderData(userUid).then((d) => setMyProjects(new Set(d.projectIds)))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -133,18 +118,6 @@ export function BouldersPage() {
     }
   }
 
-  async function handleAddTapeColor(color: string) {
-    const trimmed = color.trim()
-    if (!trimmed || tapeColorPool.includes(trimmed)) return
-    const newPool = [...tapeColorPool, trimmed].sort((a, b) => a.localeCompare(b))
-    setTapeColorPool(newPool)
-    try {
-      await saveTapeColorPool(newPool)
-    } catch {
-      // non-fatal — local list stays updated even if the shared pool write fails
-    }
-  }
-
   async function handleToggleProject(boulder: Boulder) {
     const previous = myProjects
     const next = new Set(previous)
@@ -184,38 +157,12 @@ export function BouldersPage() {
     }
   }
 
-  // Debounced, like the grade vote beside it: dragging from one star to three
-  // is three presses, and each would otherwise be its own Firestore write.
-  // The stars follow the finger regardless — only the save waits.
-  //
-  // The next map is built inside the state updater rather than from the
-  // `myRatings` in scope, which is only as fresh as the last render: two
-  // presses in one tick would both start from the same stale copy and the
-  // first would be lost. `pendingRatingsRef` carries the result out for the
-  // timer, which is the value actually written.
-  function handleRate(boulder: Boulder, stars: number) {
-    const rollback = pendingRatingsRef.current ?? myRatings
-    setMyRatings((prev) => {
-      const next = { ...prev }
-      if (stars <= 0) delete next[boulder.internalId]
-      else next[boulder.internalId] = stars
-      pendingRatingsRef.current = next
-      return next
-    })
-
-    if (ratingTimerRef.current) clearTimeout(ratingTimerRef.current)
-    ratingTimerRef.current = setTimeout(() => {
-      const toSave = pendingRatingsRef.current
-      if (!toSave) return
-      pendingRatingsRef.current = null
-      saveBoulderRatings(userUid, toSave).catch(() => setMyRatings(rollback))
-    }, 500)
-  }
-
-  async function openAddForm() {
+  // From the season already on screen. This used to download the whole season
+  // again just to find its highest number. The form checks the database for a
+  // clash before saving, so a list that is a little out of date costs nothing.
+  function openAddForm() {
     if (!selectedSeason) return
-    const n = await getNextBoulderNumber(selectedSeason.id)
-    setFormMode({ type: 'add', seasonId: selectedSeason.id, nextNumber: n })
+    setFormMode({ type: 'add', seasonId: selectedSeason.id, nextNumber: nextBoulderNumber(boulders.map((b) => b.number)) })
   }
 
   function handleSortPress(key: SortKey) {
@@ -392,7 +339,7 @@ export function BouldersPage() {
 
       {privileged && seasons.length > 0 && (
         <div className="border-t border-neutral-200 bg-white p-3">
-          <button type="button" onClick={() => void openAddForm()} className="w-full rounded-xl p-3 text-sm font-bold text-white" style={{ background: KBC.lime }}>
+          <button type="button" onClick={openAddForm} className="w-full rounded-xl p-3 text-sm font-bold text-white" style={{ background: KBC.lime }}>
             + Add Boulder
           </button>
         </div>
@@ -445,8 +392,6 @@ export function BouldersPage() {
           onToggleProject={() => void handleToggleProject(viewBoulder)}
           onLog={() => setLogBoulder(viewBoulder)}
           onVoteGrade={(g) => void handleVoteGrade(viewBoulder, g)}
-          myRating={myRatings[viewBoulder.internalId] ?? null}
-          onRate={(s) => handleRate(viewBoulder, s)}
         />
       )}
 
@@ -454,10 +399,7 @@ export function BouldersPage() {
         <BoulderFormModal
           mode={formMode}
           userUid={userUid}
-          defaultSetter={defaultSetter}
           canRemove={adminUser}
-          tapeColorPool={tapeColorPool}
-          onAddTapeColor={(c) => void handleAddTapeColor(c)}
           existingNumbers={boulders.map((b) => b.number)}
           onClose={() => setFormMode(null)}
           onSaved={(updated) => {
@@ -477,8 +419,6 @@ export function BouldersPage() {
           boulder={logBoulder}
           userUid={userUid}
           userName={profile?.preferredName || user?.displayName || user?.email || 'Unknown'}
-          myRating={myRatings[logBoulder.internalId] ?? null}
-          onRate={(s) => handleRate(logBoulder, s)}
           onClose={() => setLogBoulder(null)}
           onSaved={(entry) => {
             setLogsByProblem((prev) => ({ ...prev, [logBoulder.internalId]: [...(prev[logBoulder.internalId] ?? []), entry] }))

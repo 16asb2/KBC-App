@@ -74,6 +74,8 @@ src/
     calendarEvent.ts    — event classification, timeline layout, gym-status-from-events
     climbAggregates.ts  — computeAggregates(), getPersonalStatus()
     boulderFilters.ts   — boulder filter state (+ localStorage persistence)
+    boulderNumber.ts    — a new boulder's default number, and duplicate checks
+    walls.ts            — the six walls: stored name, button label, colour
     climbLogFilter.ts   — climb filter/sort/date-grouping
     signInBook.ts       — sign-in book filtering, day grouping, and the
                           lastSignInAt reset rule
@@ -118,8 +120,8 @@ src/
                    waivers; reached from the avatar in the header. Members is
                    the directory and nothing else)
   components/    — shared UI + the modals each page opens (Modal, BadgeIcon,
-                   GradeBar, EffortBar, StarRating, DropdownPicker, InstallPrompt,
-                   GymMap (the floor-plan wall picker), and the
+                   GradeBar, EffortBar, DropdownPicker, InstallPrompt,
+                   WallButtons (the six-wall picker), BadgeChecklist, and the
                    Boulder*/Climb*/Member*/Profile*/Access/NewMember/Season ones)
   utils/         — id.ts (generateId), imageResize.ts (canvas resize → data URL)
 ```

@@ -411,6 +411,16 @@ The card-sized icon stays on the boulder document deliberately: it is a couple o
 kB and the list needs all of them at once, so a per-boulder round trip would
 trade a small download for dozens of requests.
 
+**Later: boulders lost their pictures altogether (2026-12-22).** The icon had
+grown to a hand-picked 192px crop, under 10 kB each but still on every boulder
+document, so a season's worth came down with every visit to the Boulders tab.
+The gym chose to drop pictures from boulders rather than keep paying for them:
+the photo, the list icon and their editors are gone, and
+`scripts/clear-boulder-pictures.mjs` deleted the stored ones (with a backup).
+The same change replaced the drawn floor plan with a row of six wall buttons
+(`domain/walls.ts`), removed the private star rating on boulders, and turned
+the tape colour into free text. Climb-log photos are unaffected.
+
 **Ruled out.** The viewport handling is already correct for mobile Safari —
 `h-svh`/`max-h-[…svh]` throughout, chosen deliberately over `vh`/`dvh` so
 expanding browser chrome cannot clip the layout (see `layout/AppShell.tsx`).

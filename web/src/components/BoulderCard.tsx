@@ -9,11 +9,9 @@ import type { PersonalClimb } from '@/services/climblog'
 /**
  * How many badges the card shows.
  *
- * `computeAggregates` ranks five; the card has room for four. An 80px icon and
- * four 36px discs fit the narrowest phone still in use (320px, which is 296px
- * of card once the list's padding is off it) with room to spare; the fifth
- * pushed the leftmost disc under the icon. The overview lists every badge, so
- * nothing is only visible here.
+ * `computeAggregates` ranks five; the card shows four. Four 36px discs fit the
+ * narrowest phone still in use (320px) with room to spare, and the overview
+ * lists every badge, so nothing is only visible here.
  */
 const CARD_BADGES = 4
 
@@ -55,12 +53,6 @@ export function BoulderCard({
     }
     return gv
   }, [boulder.gradeVotes, boulder.setterGradeVote])
-
-  // The card draws `thumb` and never `photo`. A season's worth of full-size
-  // base64 JPEGs on one scrolling list is what made this screen crawl on
-  // iPhone — see DESIGN.md. Older boulders have no thumb; they get the
-  // placeholder rather than the 200 kB original.
-  const icon = boulder.thumb
 
   // Which badge has been tapped to show its name, if any. The names are off the
   // card by default — see BadgeIcon's `bare`.
@@ -138,20 +130,13 @@ export function BoulderCard({
         </div>
       </div>
 
-      {/* The icon stands beside both the badges and the grade bar rather than
-          above one of them: at this size it is as tall as the two together, and
-          stacking it would leave a column of empty space next to a thin bar.
-          Its width is what squeezes the bar, which is the trade being made —
-          the picture identifies the problem faster than the bar does. */}
-      <div className="mt-2 flex items-center gap-3">
-        <BoulderIcon src={icon} number={boulder.number} />
-        <div className="min-w-0 flex-1 space-y-1">
+      <div className="mt-2">
+        <div className="min-w-0 space-y-1">
           {shownBadges.length > 0 && (
             <>
               {/* The row swallows its own clicks: naming a badge is not
                   opening the boulder, and BadgeIcon's onPress takes no event
-                  to stop the bubble with. Four 36px discs and an 80px icon
-                  fit the narrowest
+                  to stop the bubble with. Four 36px discs fit the narrowest
                   phone — see CARD_BADGES. `overflow-hidden` is the belt and
                   braces: a future badge count that does not fit clips rather
                   than breaking the card open. */}
@@ -171,9 +156,7 @@ export function BoulderCard({
               </div>
               {/* Its own line, and one that is always present. Inline beside
                   the discs there is only ~40px left for it, which is four
-                  characters of "Large Crimps". Reserving the line costs no
-                  height either — the 80px icon already sets this row's height,
-                  and badges plus name plus bar come to exactly that — so
+                  characters of "Large Crimps". Reserving the line means
                   naming a badge shifts nothing. */}
               <p
                 className="h-[14px] truncate text-right text-[11px] font-bold"
@@ -232,38 +215,5 @@ export function BoulderCard({
         </button>
       </div>
     </div>
-  )
-}
-
-/**
- * The boulder's picture as a small round icon, or a numbered placeholder when
- * there is no picture yet.
- *
- * Fixed size in both cases, so a list of cards has one column of icons whether
- * or not every problem has been photographed.
- *
- * 80px — twice what it was. `CircleCropModal` stores the crop at 192px, so
- * this is still oversampled on a high-density screen. Icons cropped before
- * that change are 96px and will look a little soft here until re-cropped.
- */
-function BoulderIcon({ src, number }: { src: string; number: number }) {
-  if (!src) {
-    return (
-      <div
-        aria-hidden
-        className="flex size-20 shrink-0 items-center justify-center rounded-full border border-dashed border-neutral-200 bg-neutral-50 text-lg font-extrabold text-neutral-300"
-      >
-        {number}
-      </div>
-    )
-  }
-  return (
-    <img
-      src={src}
-      alt=""
-      loading="lazy"
-      decoding="async"
-      className="size-20 shrink-0 rounded-full border border-neutral-200 object-cover"
-    />
   )
 }
