@@ -4,6 +4,18 @@ All notable changes to KBC Scheduler are documented here.
 
 ---
 
+## [Unreleased] — 2026-12-22, KBC-only Log Book
+
+### Changed
+- **The Log Book holds KBC climbs only.** Climbs are logged from a boulder in the Boulders tab; the Log Book lists, filters, sorts, edits and deletes them, and its summary charts KBC grades.
+
+### Removed
+- **Logging climbs outside KBC:** the location picker, adding your own gyms and crags with their areas and V, Font and YDS grades, and the Log Book's own *Log Climb* button. Climbs already logged elsewhere, and the locations and problems behind them, are deleted by `scripts/clear-retired-data.mjs`.
+- **Photos and stars on climbs.** The stored ones are deleted by the same script.
+
+### Security
+- **The database refuses the removed kinds of data,** so an old copy of the app can't keep adding them: climbs outside KBC, climbing locations, personal problems, and photos on boulders or climbs. What is left can still be read and deleted by its owner.
+
 ## [Unreleased] — 2026-12-22, simpler boulders
 
 ### Changed
@@ -11,8 +23,8 @@ All notable changes to KBC Scheduler are documented here.
 - **The next boulder number comes from the list on screen.** Opening the form no longer downloads the whole season again. It can still be changed, and numbers may skip.
 
 ### Removed
-- **Boulder photos and list icons.** Every icon was stored on its boulder, so the Boulders tab downloaded all of them each time it opened. The stored pictures are deleted by `scripts/clear-boulder-pictures.mjs`. Photos on logged climbs stay.
-- **The private star rating on boulders,** in a boulder's details and when logging a climb on one. Saved ratings are deleted by the same script. Outside climbs in the Log Book keep their stars.
+- **Boulder photos and list icons.** Every icon was stored on its boulder, so the Boulders tab downloaded all of them each time it opened. The stored pictures are deleted by `scripts/clear-retired-data.mjs`. Photos on logged climbs stay.
+- **The private star rating on boulders,** in a boulder's details and when logging a climb on one. Saved ratings are deleted by the same script.
 
 ### Fixed
 - **Two boulders can no longer be saved with the same number** when two people add them at once. The form checks the database again just before saving, rather than only the list it was opened with.

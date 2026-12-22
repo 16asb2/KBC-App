@@ -6,17 +6,14 @@ function climb(overrides: Partial<PersonalClimb>): PersonalClimb {
   return {
     id: overrides.id ?? Math.random().toString(),
     uid: 'u1',
-    hasPhoto: false,
     locationId: 'kbc',
     boulderId: '',
-    sectorId: '',
     timestamp: '2026-06-01T10:00:00.000Z',
     name: 'Climb',
     establishedGrade: '',
     personalGrade: '',
     gradeVote: null,
     problemInternalId: '',
-    quality: 0,
     effort: '',
     type: 'ascent',
     project: false,
@@ -40,8 +37,8 @@ describe('climbFilterCount', () => {
 
 describe('filterAndSortClimbs', () => {
   const climbs = [
-    climb({ id: 'a', type: 'ascent', name: 'Banana', quality: 2, timestamp: '2026-06-01T10:00:00.000Z' }),
-    climb({ id: 'b', type: 'attempt', name: 'Apple', quality: 3, project: true, timestamp: '2026-06-02T10:00:00.000Z' }),
+    climb({ id: 'a', type: 'ascent', name: 'Banana', timestamp: '2026-06-01T10:00:00.000Z' }),
+    climb({ id: 'b', type: 'attempt', name: 'Apple', project: true, timestamp: '2026-06-02T10:00:00.000Z' }),
   ]
 
   it('filters by type', () => {
@@ -54,10 +51,6 @@ describe('filterAndSortClimbs', () => {
 
   it('sorts newest first by default', () => {
     expect(filterAndSortClimbs(climbs, DEFAULT_CLIMB_FILTER).map((c) => c.id)).toEqual(['b', 'a'])
-  })
-
-  it('sorts by quality descending', () => {
-    expect(filterAndSortClimbs(climbs, { type: 'all', projectsOnly: false, sort: 'quality' }).map((c) => c.id)).toEqual(['b', 'a'])
   })
 
   it('sorts name A-Z', () => {

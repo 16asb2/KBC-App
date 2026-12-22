@@ -65,16 +65,12 @@ export function BoulderLogModal({
         userName,
         locationId: 'kbc',
         boulderId: boulder.id,
-        sectorId: '',
         timestamp: ts,
         name: boulder.name || `Boulder #${boulder.number}`,
         establishedGrade,
         personalGrade,
         gradeVote: initialGradeIdx >= 0 ? initialGradeIdx : null,
         problemInternalId: boulder.internalId,
-        // The private star rating was removed from boulders. `quality` is still a
-        // field on every climb (outside climbs keep their stars); 0 means none.
-        quality: 0,
         effort: effort ?? '',
         type,
         project,

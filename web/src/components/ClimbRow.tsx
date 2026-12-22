@@ -8,12 +8,10 @@ import type { PersonalClimb } from '@/services/climblog'
 // becomes a small delete button (no long-press affordance on web/desktop).
 export function ClimbRow({
   climb,
-  locationName,
   onPress,
   onDelete,
 }: {
   climb: PersonalClimb
-  locationName: string
   onPress: () => void
   onDelete: () => void
 }) {
@@ -22,11 +20,7 @@ export function ClimbRow({
   return (
     <div className="relative rounded-xl bg-white p-3 shadow-sm">
       <button type="button" onClick={onPress} className="block w-full text-left">
-        <div className="flex items-center justify-between gap-2 pr-6">
-          <span className="truncate text-xs font-semibold text-neutral-500">
-            {locationName}
-            {climb.sectorId ? ` · ${climb.sectorId}` : ''}
-          </span>
+        <div className="flex items-center justify-end gap-2 pr-6">
           <span className="shrink-0 text-xs text-neutral-400">
             {formatTimestamp(climb.timestamp)}
           </span>
@@ -45,9 +39,6 @@ export function ClimbRow({
             <span className="rounded-full bg-neutral-100 px-2 py-0.5 text-[10px] font-bold text-neutral-600">
               {climb.personalGrade}
             </span>
-          )}
-          {climb.quality > 0 && (
-            <span className="text-xs text-[#fbbf24]">{'★'.repeat(climb.quality)}</span>
           )}
           {climb.effort !== '' && climb.effort !== null && climb.effort !== undefined && (
             <span className="rounded-full bg-neutral-500 px-2 py-0.5 text-[10px] font-bold text-white">

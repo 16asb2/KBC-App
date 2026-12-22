@@ -533,18 +533,21 @@ service cloud.firestore {
                                   isSupervisorOrAdmin());
       }
 
-      // The boulder's full picture, held apart from the document so that a
-      // query over this collection does not download it. Same permission as
-      // the `photo` field it replaces, which only they could set.
+      // Boulders had a picture here until 2026-12-22, when pictures were
+      // removed from the app. Nothing may add one now; what is left can still
+      // be read and deleted, which is all an older open copy of the app or the
+      // cleanup needs.
       match /media/{mediaId} {
-        allow read:  if isAuthenticated();
-        allow write: if isSupervisorOrAdmin();
+        allow read:   if isAuthenticated();
+        allow delete: if isSupervisorOrAdmin();
       }
     }
 
     // ── climbLogs/{id} ───────────────────────────────────────────────────────
     // KBC logs (locationId == 'kbc') are readable by all members — used for
-    // community stats on boulder cards. Logs at other locations are private.
+    // community stats on boulder cards. Since 2026-12-22 the app logs climbs at
+    // KBC only, so a new or edited log must be one. Older logs elsewhere stay
+    // private to their owner, who can still delete them.
     match /climbLogs/{logId} {
       // Keeps a log's gradeVote on the scale. The app no longer averages these —
       // older builds do, for the grade filter, where one vote of 500 would decide
@@ -559,44 +562,32 @@ service cloud.firestore {
                                resource.data.locationId == 'kbc'
                             );
       allow create:         if isAuthenticated() && request.resource.data.uid == request.auth.uid &&
+                               request.resource.data.get('locationId', '') == 'kbc' &&
                                hasValidGradeVote();
       // Checked only when the vote changes, so that a log already holding an odd
       // one can still have its other fields edited.
       allow update:         if updatesOwnRecord() &&
+                               request.resource.data.get('locationId', '') == 'kbc' &&
                                (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['gradeVote']) ||
                                 hasValidGradeVote());
       allow delete:         if isAuthenticated() && resource.data.uid == request.auth.uid;
 
-      // A climb's photo, held apart from the log document — see the boulders
-      // media rule above for why. Owner-only, including for KBC logs: the
-      // parent is readable by every member so the community stats work, but
-      // the stats are counts and badges, and nothing in the app has ever
-      // displayed somebody else's climb photo.
-      //
-      // The owner is carried on the media document itself rather than read off
-      // the parent: a get() here would bill a document read on every single
-      // evaluation of this rule.
+      // Climb photos, removed from the app on 2026-12-22. Owner-only to read,
+      // as they always were, and nobody may add one now.
       match /media/{mediaId} {
         allow read, delete: if isAuthenticated() && resource.data.uid == request.auth.uid;
-        allow create:       if isAuthenticated() && request.resource.data.uid == request.auth.uid;
-        allow update:       if updatesOwnRecord();
       }
     }
 
-    // ── climbLocations/{id} ──────────────────────────────────────────────────
+    // ── climbLocations/{id}, personalProblems/{id} ───────────────────────────
+    // A member's own climbing locations and problems, for logging climbs
+    // outside KBC. Retired with that feature on 2026-12-22: nothing new, and
+    // what is left is its owner's to read and delete.
     match /climbLocations/{locId} {
-      allow read:           if isAuthenticated() && resource.data.uid == request.auth.uid;
-      allow create:         if isAuthenticated() && request.resource.data.uid == request.auth.uid;
-      allow update:         if updatesOwnRecord();
-      allow delete:         if isAuthenticated() && resource.data.uid == request.auth.uid;
+      allow read, delete:   if isAuthenticated() && resource.data.uid == request.auth.uid;
     }
-
-    // ── personalProblems/{id} ────────────────────────────────────────────────
     match /personalProblems/{problemId} {
-      allow read:           if isAuthenticated() && resource.data.uid == request.auth.uid;
-      allow create:         if isAuthenticated() && request.resource.data.uid == request.auth.uid;
-      allow update:         if updatesOwnRecord();
-      allow delete:         if isAuthenticated() && resource.data.uid == request.auth.uid;
+      allow read, delete:   if isAuthenticated() && resource.data.uid == request.auth.uid;
     }
 
     // ── gymStatus/{doc} ──────────────────────────────────────────────────────
@@ -606,7 +597,8 @@ service cloud.firestore {
     }
 
     // ── boulderConfig/{doc} ──────────────────────────────────────────────────
-    // Stores shared config (tape color pool). Read by all members; write by admins/supervisors.
+    // Shared config. Held the tape colour list, which the app no longer uses.
+    // Read by all members; write by admins/supervisors.
     match /boulderConfig/{doc} {
       allow read:  if isAuthenticated();
       allow write: if isSupervisorOrAdmin();

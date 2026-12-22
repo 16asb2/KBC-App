@@ -416,10 +416,19 @@ grown to a hand-picked 192px crop, under 10 kB each but still on every boulder
 document, so a season's worth came down with every visit to the Boulders tab.
 The gym chose to drop pictures from boulders rather than keep paying for them:
 the photo, the list icon and their editors are gone, and
-`scripts/clear-boulder-pictures.mjs` deleted the stored ones (with a backup).
+`scripts/clear-retired-data.mjs` deleted the stored ones (with a backup).
 The same change replaced the drawn floor plan with a row of six wall buttons
 (`domain/walls.ts`), removed the private star rating on boulders, and turned
-the tape colour into free text. Climb-log photos are unaffected.
+the tape colour into free text.
+
+The Log Book went the same way the same day. It could log climbs anywhere: a
+member's own locations (`climbLocations`) with areas on V, Font or YDS scales,
+and their own problems (`personalProblems`). It now holds KBC climbs only,
+logged from a boulder and edited or deleted in the Log Book, without photos or
+stars. `firestore.rules` refuses a climb log outside KBC and any new location,
+problem or photo, while leaving what is left readable and deletable by its
+owner. `scripts/clear-retired-data.mjs` deleted those records too, after a
+backup.
 
 **Ruled out.** The viewport handling is already correct for mobile Safari —
 `h-svh`/`max-h-[…svh]` throughout, chosen deliberately over `vh`/`dvh` so

@@ -3,7 +3,11 @@
  *
  *   npm run test:emulated          (needs Java — the Firestore emulator is a JVM app)
  *
- * These subcollections are new, and they exist for a performance reason rather
+ * Pictures were removed from boulders and climbs on 2026-12-22, so nothing may
+ * add one now; these tests keep what is left readable and deletable by the
+ * right people until scripts/clear-retired-data.mjs clears it.
+ *
+ * These subcollections exist for a performance reason rather
  * than a permissions one: a base64 photo stored as a *field* is downloaded by
  * every query over its collection, and the Boulders tab reads both `boulders`
  * and `climbLogs` whole. Moving the bytes into a subdocument keeps them out of
@@ -64,23 +68,19 @@ test('any member can read a boulder photo', async () => {
   await assertSucceeds(getDoc(doc(db, 'boulders', 'b1', 'media', 'main')))
 })
 
-test('an ordinary member cannot write a boulder photo', async () => {
-  // Same permission as the `photo` field this replaced: 'photo' is in
-  // touchesBoulderAdminFields, so setting it was already admin-only.
+test('nobody can add a boulder photo any more, and supervisors can delete one', async () => {
+  // Pictures were removed from boulders on 2026-12-22.
   await seed(['boulders', 'b1'], { name: 'Test', seasonId: 's1' })
+  await seed(['boulders', 'b2'], { name: 'Test', seasonId: 's1' })
+  await seed(['boulders', 'b2', 'media', 'main'], { photo: PHOTO })
   await seedMember('uid-m', 'member@example.com')
-
-  const db = asUser('uid-m', 'member@example.com')
-  await assertFails(setDoc(doc(db, 'boulders', 'b1', 'media', 'main'), { photo: PHOTO }))
-})
-
-test('a supervisor can write and delete a boulder photo', async () => {
-  await seed(['boulders', 'b1'], { name: 'Test', seasonId: 's1' })
   await seedMember('uid-sup', 'sup@example.com', { isSupervisor: true })
 
-  const db = asUser('uid-sup', 'sup@example.com')
-  await assertSucceeds(setDoc(doc(db, 'boulders', 'b1', 'media', 'main'), { photo: PHOTO }))
-  await assertSucceeds(deleteDoc(doc(db, 'boulders', 'b1', 'media', 'main')))
+  for (const who of [asUser('uid-m', 'member@example.com'), asUser('uid-sup', 'sup@example.com')]) {
+    await assertFails(setDoc(doc(who, 'boulders', 'b1', 'media', 'main'), { photo: PHOTO }))
+  }
+  await assertFails(deleteDoc(doc(asUser('uid-m', 'member@example.com'), 'boulders', 'b2', 'media', 'main')))
+  await assertSucceeds(deleteDoc(doc(asUser('uid-sup', 'sup@example.com'), 'boulders', 'b2', 'media', 'main')))
 })
 
 test('a signed-out visitor cannot read a boulder photo', async () => {
@@ -93,15 +93,17 @@ test('a signed-out visitor cannot read a boulder photo', async () => {
 
 // ── climbLogs/{id}/media/main ───────────────────────────────────────────────
 
-test('a member can read and write the photo on their own climb', async () => {
+test('a member can read and delete the photo on their own climb, but not add one', async () => {
+  // Climb photos were removed from the app on 2026-12-22.
   await seed(['climbLogs', 'c1'], { uid: 'uid-owner', locationId: 'kbc' })
+  await seed(['climbLogs', 'c2'], { uid: 'uid-owner', locationId: 'kbc' })
+  await seed(['climbLogs', 'c2', 'media', 'main'], { photo: PHOTO, uid: 'uid-owner' })
   await seedMember('uid-owner', 'owner@example.com')
 
   const db = asUser('uid-owner', 'owner@example.com')
-  const ref = doc(db, 'climbLogs', 'c1', 'media', 'main')
-  await assertSucceeds(setDoc(ref, { photo: PHOTO, uid: 'uid-owner' }))
-  await assertSucceeds(getDoc(ref))
-  await assertSucceeds(deleteDoc(ref))
+  await assertFails(setDoc(doc(db, 'climbLogs', 'c1', 'media', 'main'), { photo: PHOTO, uid: 'uid-owner' }))
+  await assertSucceeds(getDoc(doc(db, 'climbLogs', 'c2', 'media', 'main')))
+  await assertSucceeds(deleteDoc(doc(db, 'climbLogs', 'c2', 'media', 'main')))
 })
 
 test('another member cannot read a climb photo, even on a KBC log they can read', async () => {

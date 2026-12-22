@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   boulderCell,
-  climbSections,
   climbStats,
   communityGradeIndex,
   gradeBars,
@@ -12,7 +11,7 @@ import {
   UNGRADED,
 } from './summaries'
 import type { Boulder } from '@/services/boulders'
-import type { ClimbLocation, GradeSystem, PersonalClimb } from '@/services/climblog'
+import type { PersonalClimb } from '@/services/climblog'
 
 // The scales the app uses, spelled out here rather than imported: a runtime
 // import from services/ would drag Firestore into a pure-logic test.
@@ -25,9 +24,6 @@ const LOCATIONS = [
   'Blue Wall',
   'Yellow Wall',
 ] as const
-const V_SCALE = ['V0', 'V1', 'V2', 'V3', 'V4', 'V5'] as const
-const FONT = ['6A', '6B', '6C', '7A'] as const
-const scaleFor = (gs: GradeSystem) => (gs === 'kbc' ? GRADES : gs === 'font' ? FONT : V_SCALE)
 
 /** The matrix always takes the same two scales here. */
 const MATRIX = (bs: Boulder[]) => gradeLocationMatrix(bs, GRADES, LOCATIONS)
@@ -62,17 +58,14 @@ function climb(over: Partial<PersonalClimb> = {}): PersonalClimb {
   return {
     id: 'c1',
     uid: 'u1',
-    hasPhoto: false,
     locationId: 'kbc',
     boulderId: '',
-    sectorId: '',
     timestamp: '2026-06-15T18:00:00.000Z',
     name: '',
     establishedGrade: 'Blue',
     personalGrade: '',
     gradeVote: null,
     problemInternalId: '',
-    quality: 0,
     effort: '',
     type: 'ascent',
     project: false,
@@ -301,7 +294,6 @@ describe('gradeBars', () => {
         climb({ establishedGrade: 'Blue', type: 'attempt' }),
         climb({ establishedGrade: 'Pink', type: 'ascent' }),
       ],
-      'kbc',
       GRADES,
     )
     expect(bars).toEqual([
@@ -311,30 +303,20 @@ describe('gradeBars', () => {
   })
 
   it('drops grades nobody climbed instead of drawing an empty axis', () => {
-    const bars = gradeBars([climb({ establishedGrade: 'Blue' })], 'kbc', GRADES)
+    const bars = gradeBars([climb({ establishedGrade: 'Blue' })], GRADES)
     expect(bars).toHaveLength(1)
   })
 
   it('keeps the scale order rather than the order climbs were logged', () => {
     const bars = gradeBars(
       [climb({ establishedGrade: 'Black' }), climb({ establishedGrade: 'White' })],
-      'kbc',
       GRADES,
     )
     expect(bars.map((b) => b.grade)).toEqual(['White', 'Black'])
   })
 
-  it('reads the personal grade outside KBC, where there is no established one', () => {
-    const bars = gradeBars(
-      [climb({ locationId: 'loc1', establishedGrade: '', personalGrade: 'V4' })],
-      'v-scale',
-      V_SCALE,
-    )
-    expect(bars).toEqual([{ grade: 'V4', sends: 1, attempts: 0 }])
-  })
-
   it('ignores a grade that is not on the scale being charted', () => {
-    expect(gradeBars([climb({ establishedGrade: 'V4' })], 'kbc', GRADES)).toEqual([])
+    expect(gradeBars([climb({ establishedGrade: 'V4' })], GRADES)).toEqual([])
   })
 })
 
@@ -376,47 +358,5 @@ describe('climbStats', () => {
     const s = climbStats([])
     expect(s.perSession).toBeNull()
     expect(s.perMonth).toBeNull()
-  })
-})
-
-describe('climbSections', () => {
-  const locations: ClimbLocation[] = [
-    {
-      id: 'loc1',
-      uid: 'u1',
-      name: 'Niagara Glen',
-      type: 'outdoor',
-      sectors: [{ name: 'Main', gradeSystem: 'font', discipline: 'boulder' }],
-    } as ClimbLocation,
-  ]
-
-  it('gives each grade scale its own chart', () => {
-    const sections = climbSections(
-      [
-        climb({ locationId: 'kbc', establishedGrade: 'Blue' }),
-        climb({ locationId: 'loc1', sectorId: 'Main', personalGrade: '6C' }),
-      ],
-      locations,
-      scaleFor,
-    )
-    expect(sections.map((s) => s.system)).toEqual(['kbc', 'font'])
-  })
-
-  it('omits a scale with nothing on it', () => {
-    const sections = climbSections(
-      [climb({ locationId: 'kbc', establishedGrade: 'Blue' })],
-      locations,
-      scaleFor,
-    )
-    expect(sections).toHaveLength(1)
-  })
-
-  it('falls back to the V-scale for a climb whose sector is unknown', () => {
-    const sections = climbSections(
-      [climb({ locationId: 'gone', sectorId: 'Nowhere', personalGrade: 'V2' })],
-      locations,
-      scaleFor,
-    )
-    expect(sections.map((s) => s.system)).toEqual(['v-scale'])
   })
 })

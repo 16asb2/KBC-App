@@ -1,6 +1,8 @@
 /**
  * Security-rules tests for a member's own climbing records in ../firestore.rules:
- * climb logs and their photos, saved locations, and personal problems.
+ * climb logs, and the kinds retired on 2026-12-22 (climbs outside KBC, their
+ * locations and problems, and climb photos), which may be read and deleted by
+ * their owner but no longer created or changed.
  *
  *   npm run test:emulated          (needs Java — the Firestore emulator is a JVM app)
  */
@@ -17,6 +19,10 @@ const asUser = (uid) =>
 
 const RECORDS = {
   'a climb at KBC': [['climbLogs', 'kbc1'], { uid: 'jane', locationId: 'kbc', name: 'Slab' }],
+}
+
+// Left over from before 2026-12-22.
+const RETIRED = {
   'a climb elsewhere': [['climbLogs', 'out1'], { uid: 'jane', locationId: 'l1', name: 'Crag' }],
   'a climb photo': [['climbLogs', 'kbc1', 'media', 'main'], { uid: 'jane', photo: 'data:x' }],
   'a location': [['climbLocations', 'l1'], { uid: 'jane', name: 'Crag' }],
@@ -26,7 +32,7 @@ const RECORDS = {
 test.beforeEach(async () => {
   await testEnv.clearFirestore()
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
-    for (const [path, data] of Object.values(RECORDS)) await setDoc(doc(ctx.firestore(), ...path), data)
+    for (const [path, data] of [...Object.values(RECORDS), ...Object.values(RETIRED)]) await setDoc(doc(ctx.firestore(), ...path), data)
     await setDoc(doc(ctx.firestore(), 'users', 'adm'), { name: 'Adm', isAdmin: true })
   })
 })
@@ -63,6 +69,31 @@ for (const [what, [path, data]] of Object.entries(RECORDS)) {
     await assertFails(setDoc(doc(asUser('bob'), ...forged), data))
   })
 }
+
+for (const [what, [path, data]] of Object.entries(RETIRED)) {
+  test(`${what}: its owner can still read and delete it, but not add or change one`, async () => {
+    const ref = doc(asUser('jane'), ...path)
+    await assertSucceeds(getDoc(ref))
+    await assertFails(updateDoc(ref, { note: 'edited' }))
+    await assertFails(setDoc(doc(asUser('jane'), ...path.slice(0, -1), 'new'), data))
+    await assertSucceeds(deleteDoc(ref))
+  })
+
+  test(`${what}: nobody else can read or remove it`, async () => {
+    for (const uid of ['bob', 'adm']) {
+      const ref = doc(asUser(uid), ...path)
+      await assertFails(getDoc(ref))
+      await assertFails(deleteDoc(ref))
+    }
+  })
+}
+
+test('a climb cannot be logged, or moved, outside KBC', async () => {
+  const jane = asUser('jane')
+  await assertFails(setDoc(doc(jane, 'climbLogs', 'new'), { uid: 'jane', locationId: 'l1', name: 'Crag' }))
+  await assertFails(setDoc(doc(jane, 'climbLogs', 'new'), { uid: 'jane', name: 'Nowhere' }))
+  await assertFails(updateDoc(doc(jane, 'climbLogs', 'kbc1'), { locationId: 'l1' }))
+})
 
 test('a grade vote saved with a climb must be on the scale, or absent', async () => {
   const db = asUser('jane')
