@@ -1,9 +1,8 @@
 import { useState } from 'react'
-import { BadgeIcon } from '@/components/BadgeIcon'
+import { BadgeChecklist } from '@/components/BadgeChecklist'
 import { EffortBar, effortToNumber } from '@/components/EffortBar'
 import { Modal } from '@/components/Modal'
 import { KBC } from '@/constants/theme'
-import { BADGE_GROUPS } from '@/services/boulders'
 import { updateClimb, type PersonalClimb } from '@/services/climblog'
 
 function toDateInputValue(d: Date): string {
@@ -31,7 +30,6 @@ export function LogClimbModal({
   const [attempts, setAttempts] = useState(climb.attempts ? String(climb.attempts) : '1')
   const [project, setProject] = useState(climb.project)
   const [badges, setBadges] = useState<string[]>(climb.badges)
-  const [badgesOpen, setBadgesOpen] = useState(false)
   const [comment, setComment] = useState(climb.comment)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -128,33 +126,10 @@ export function LogClimbModal({
         </label>
 
         <div>
-          <button type="button" onClick={() => setBadgesOpen((o) => !o)} className="flex w-full items-center justify-between">
-            <p className="text-[11px] font-bold tracking-wide text-neutral-400 uppercase">Badges{badges.length > 0 ? ` (${badges.length} selected)` : ''}</p>
-            <span className="text-xs font-semibold" style={{ color: KBC.pink }}>
-              {badgesOpen ? '▲ Collapse' : '▼ Expand'}
-            </span>
-          </button>
-          {badgesOpen &&
-            BADGE_GROUPS.map((group) => (
-              <div key={group.title} className="mt-2">
-                <p className="mb-1 text-[11px] font-bold text-neutral-400 uppercase">{group.title}</p>
-                <div className="flex flex-wrap gap-1">
-                  {group.badges.map((badge) => {
-                    const on = badges.includes(badge)
-                    return (
-                      <BadgeIcon
-                        key={badge}
-                        label={badge}
-                        selected={on}
-                        size="sm"
-                        compact
-                        onPress={() => setBadges((prev) => (on ? prev.filter((b) => b !== badge) : [...prev, badge]))}
-                      />
-                    )
-                  })}
-                </div>
-              </div>
-            ))}
+          <p className="text-[11px] font-bold tracking-wide text-neutral-400 uppercase">Badges</p>
+          <div className="mt-1">
+            <BadgeChecklist selected={badges} onChange={setBadges} />
+          </div>
         </div>
 
         <Field label="Notes">

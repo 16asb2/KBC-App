@@ -1,9 +1,9 @@
 import { useState } from 'react'
-import { BadgeIcon } from '@/components/BadgeIcon'
+import { BadgeChecklist } from '@/components/BadgeChecklist'
 import { EffortBar } from '@/components/EffortBar'
 import { Modal } from '@/components/Modal'
 import { KBC } from '@/constants/theme'
-import { addComment, avgGrade, BADGE_GROUPS, type Boulder } from '@/services/boulders'
+import { addComment, avgGrade, type Boulder } from '@/services/boulders'
 import { addClimb, KBC_GRADE_LABELS, type PersonalClimb } from '@/services/climblog'
 
 function toLocalInputValue(d: Date): string {
@@ -38,7 +38,6 @@ export function BoulderLogModal({
   const [logDate, setLogDate] = useState(() => toLocalInputValue(new Date()))
   const [type, setType] = useState<'ascent' | 'attempt'>('ascent')
   const [selectedBadges, setSelectedBadges] = useState<string[]>([])
-  const [badgesOpen, setBadgesOpen] = useState(false)
   const [effort, setEffort] = useState<number | null>(50)
   const [project, setProject] = useState(false)
   const [attempts, setAttempts] = useState('1')
@@ -148,32 +147,10 @@ export function BoulderLogModal({
         </Field>
 
         <div>
-          <button type="button" onClick={() => setBadgesOpen((o) => !o)} className="flex w-full items-center justify-between">
-            <FieldLabel>Badges{selectedBadges.length > 0 ? ` · ${selectedBadges.length} selected` : ''}</FieldLabel>
-            <span className="text-xs text-neutral-400">{badgesOpen ? '▲' : '▼'}</span>
-          </button>
-          {badgesOpen &&
-            BADGE_GROUPS.map((group) => (
-              <div key={group.title} className="mt-2">
-                <p className="mb-1 text-[11px] font-bold text-neutral-400 uppercase">{group.title}</p>
-                <div className="flex flex-wrap gap-1">
-                  {group.badges.map((badge) => {
-                    const on = selectedBadges.includes(badge)
-                    return (
-                      <BadgeIcon
-                        key={badge}
-                        label={badge}
-                        count={0}
-                        selected={on}
-                        size="sm"
-                        compact
-                        onPress={() => setSelectedBadges((prev) => (on ? prev.filter((b) => b !== badge) : [...prev, badge]))}
-                      />
-                    )
-                  })}
-                </div>
-              </div>
-            ))}
+          <FieldLabel>Badges</FieldLabel>
+          <div className="mt-1">
+            <BadgeChecklist selected={selectedBadges} onChange={setSelectedBadges} />
+          </div>
         </div>
 
         <label className="flex items-start gap-3">

@@ -1,4 +1,4 @@
-import { BadgeIcon } from '@/components/BadgeIcon'
+import { BadgeList } from '@/components/BadgeList'
 import { KBC } from '@/constants/theme'
 import { effortLabel } from '@/components/EffortBar'
 import { formatTimestamp } from '@/domain/climbLogFilter'
@@ -53,10 +53,8 @@ export function ClimbRow({
         </div>
 
         {climb.badges && climb.badges.length > 0 && (
-          <div className="mt-1 flex flex-nowrap gap-1">
-            {climb.badges.slice(0, 5).map((b) => (
-              <BadgeIcon key={b} label={b} selected size="sm" compact />
-            ))}
+          <div className="mt-1">
+            <BadgeList badges={climb.badges.map((badge) => ({ badge }))} />
           </div>
         )}
 

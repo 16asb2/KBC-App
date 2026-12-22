@@ -17,6 +17,13 @@ export type GradeBarProps = {
   onVote?: (grade: number) => void // pass -1 to remove vote
   interactive?: boolean
   compact?: boolean
+  /**
+   * Show the community average and nothing else: the band it lands in keeps
+   * its colour, the others go grey, and one mark stands at the average. For
+   * the Boulders list, where nobody votes; a boulder's own page shows the full
+   * bar and takes votes.
+   */
+  averageOnly?: boolean
 }
 
 /**
@@ -27,12 +34,20 @@ export type GradeBarProps = {
  * in is the grade `gradeIndexFromPosition` reports, which is what keeps the
  * picture and the count telling the same story.
  */
-function Marker({ value, color }: { value: number; color: string }) {
+function Marker({ value, color, outlined = false }: { value: number; color: string; outlined?: boolean }) {
   const at = fractionForVote(value)
   return (
     <div className="pointer-events-none absolute inset-0 flex" style={{ top: -2, bottom: -2 }}>
       <div style={{ flex: Math.max(at, 0) }} />
-      <div style={{ width: 4, background: color, borderRadius: 2 }} />
+      <div
+        style={{
+          width: 4,
+          background: color,
+          borderRadius: 2,
+          // On its own the mark sits on any band, White included.
+          ...(outlined ? { boxShadow: '0 0 0 1px rgba(0,0,0,0.55)' } : {}),
+        }}
+      />
       <div style={{ flex: Math.max(1 - at, 0) }} />
     </div>
   )
@@ -44,6 +59,7 @@ export function GradeBar({
   onVote,
   interactive = false,
   compact = false,
+  averageOnly = false,
 }: GradeBarProps) {
   const barRef = useRef<HTMLDivElement>(null)
 
@@ -86,14 +102,18 @@ export function GradeBar({
           style={{ height: compact ? 18 : 28 }}
         >
           {GRADE_COLORS.map((color, i) => (
-            <div key={i} className="flex-1" style={{ background: color }} />
+            <div
+              key={i}
+              className="flex-1"
+              style={{ background: averageOnly && i !== avgGradeIndex ? '#ececec' : color }}
+            />
           ))}
         </div>
 
         {/* Solid yellow — community average */}
-        {avgPosition !== null && <Marker value={avgPosition} color="#FFE600" />}
+        {avgPosition !== null && <Marker value={avgPosition} color="#FFE600" outlined={averageOnly} />}
         {/* Teal green — this user's vote */}
-        {userVote !== null && <Marker value={userVote} color="#00e676" />}
+        {!averageOnly && userVote !== null && <Marker value={userVote} color="#00e676" />}
       </div>
 
       {!compact && (

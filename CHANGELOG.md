@@ -4,6 +4,12 @@ All notable changes to KBC Scheduler are documented here.
 
 ---
 
+## [Unreleased] — 2026-12-22, lighter boulder cards
+
+### Changed
+- **Boulder cards show only the average grade.** The bar is grey apart from the band the average lands in, with a mark at the average, and the card spells out *Tape:* and *Grade:*. A boulder's own page keeps the full bar, and is still where members vote.
+- **Badges are words, not icons.** A boulder's page and the Log Book list them as text, and every badge picker, the filter's included, is a dropdown with a checkbox on each line. Boulder cards no longer show badges.
+
 ## [Unreleased] — 2026-12-22, KBC-only Log Book
 
 ### Changed

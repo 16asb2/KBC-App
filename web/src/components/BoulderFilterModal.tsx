@@ -1,11 +1,11 @@
 import { useState } from 'react'
-import { BadgeIcon } from '@/components/BadgeIcon'
+import { BadgeChecklist } from '@/components/BadgeChecklist'
 import { DropdownPicker } from '@/components/DropdownPicker'
 import { Modal } from '@/components/Modal'
 import { WallButtons } from '@/components/WallButtons'
 import { KBC } from '@/constants/theme'
 import { DEFAULT_BOULDER_FILTER, type BoulderFilterState } from '@/domain/boulderFilters'
-import { BADGE_GROUPS, GRADES, GRADE_COLORS, GRADE_TEXT } from '@/services/boulders'
+import { GRADES, GRADE_COLORS, GRADE_TEXT } from '@/services/boulders'
 
 // Ported from mobile@1cdfada/app/(tabs)/boulders.tsx's FilterModal. Walls are
 // picked with the same row of six buttons as the add/edit boulder screen.
@@ -21,16 +21,12 @@ export function BoulderFilterModal({
   setterOptions: { label: string; value: string }[]
 }) {
   const [local, setLocal] = useState(filters)
-  const [badgesOpen, setBadgesOpen] = useState(false)
 
   function toggleLoc(loc: string) {
     setLocal((f) => ({ ...f, locations: f.locations.includes(loc) ? f.locations.filter((l) => l !== loc) : [...f.locations, loc] }))
   }
   function toggleGrade(g: number) {
     setLocal((f) => ({ ...f, grades: f.grades.includes(g) ? f.grades.filter((x) => x !== g) : [...f.grades, g] }))
-  }
-  function toggleBadge(b: string) {
-    setLocal((f) => ({ ...f, badges: f.badges.includes(b) ? f.badges.filter((x) => x !== b) : [...f.badges, b] }))
   }
   function apply() {
     onChange(local)
@@ -85,21 +81,10 @@ export function BoulderFilterModal({
         </div>
 
         <div>
-          <button type="button" onClick={() => setBadgesOpen((o) => !o)} className="flex w-full items-center justify-between">
-            <FieldLabel>Badges{local.badges.length > 0 ? ` · ${local.badges.length} active` : ''}</FieldLabel>
-            <span className="text-xs text-neutral-400">{badgesOpen ? '▲' : '▼'}</span>
-          </button>
-          {badgesOpen &&
-            BADGE_GROUPS.map((group) => (
-              <div key={group.title} className="mt-2">
-                <p className="mb-1 text-[11px] font-bold text-neutral-400 uppercase">{group.title}</p>
-                <div className="flex flex-wrap gap-1">
-                  {group.badges.map((b) => (
-                    <BadgeIcon key={b} label={b} selected={local.badges.includes(b)} onPress={() => toggleBadge(b)} size="sm" compact />
-                  ))}
-                </div>
-              </div>
-            ))}
+          <FieldLabel>Badges</FieldLabel>
+          <div className="mt-1">
+            <BadgeChecklist selected={local.badges} onChange={(badges) => setLocal((f) => ({ ...f, badges }))} />
+          </div>
         </div>
 
         <div>
