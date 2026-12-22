@@ -113,7 +113,7 @@ export type Boulder = {
   // Boulders have no pictures any more. They had a photo (in
   // `boulders/{id}/media/main`) and a list icon (a base64 `thumb` field, so
   // downloaded with every read of this collection); both were removed and
-  // scripts/clear-boulder-pictures.mjs deleted the stored ones. Old documents
+  // scripts/clear-retired-data.mjs deleted the stored ones. Old documents
   // may still carry `thumb`/`hasPhoto` until it runs; nothing reads them.
   removed: boolean
   likes: string[] // UIDs of users who liked this boulder
@@ -323,7 +323,7 @@ export async function setGradeVote(id: string, voterUid: string, grade: number |
  * `userBoulderData/{uid}` is readable and writable by its owner and by nobody
  * else (`firestore.rules`). It also held a `ratings` map, each member's private
  * 1–3 stars per boulder, until the rating was removed from the app;
- * scripts/clear-boulder-pictures.mjs deleted the stored ones.
+ * scripts/clear-retired-data.mjs deleted the stored ones.
  */
 export type UserBoulderData = {
   projectIds: string[]

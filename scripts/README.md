@@ -116,24 +116,29 @@ Naming a collection it doesn't know is an error rather than a silent no-op — a
 typo would otherwise "succeed" by migrating nothing.
 
 It does **not** generate list icons. (Boulders have since lost their pictures
-altogether; see `clear-boulder-pictures.mjs`.)
+altogether; see `clear-retired-data.mjs`.)
 
-## `clear-boulder-pictures.mjs`
+## `clear-retired-data.mjs`
 
-Deletes what the app stopped using on 2026-12-22: every boulder's list icon
-(`thumb`), `hasPhoto` flag and legacy `photo` field, every document under
-`boulders/{id}/media`, each member's private `ratings` in `userBoulderData`, and
-the star `quality` on KBC climb logs (set back to 0). Outside climbs keep their
-stars, and climb-log photos are not touched.
+Deletes what the app stopped using on 2026-12-22:
+
+- on boulders: the list icon (`thumb`), `hasPhoto` and the legacy `photo` field,
+- every `media` document under a boulder or a climb log (photos),
+- each member's private `ratings` in `userBoulderData`,
+- `quality`, `hasPhoto`, `photo` and `sectorId` on KBC climb logs,
+- every climb log outside KBC, and all of `climbLocations` and `personalProblems`.
+
+KBC climb logs, comments, likes, grade votes and projects are kept.
 
 ```bash
-node clear-boulder-pictures.mjs --key <key.json>                                   # counts only
-node clear-boulder-pictures.mjs --key <key.json> --confirm --backup <new-file.json>
+node clear-retired-data.mjs --key <key.json>                                   # counts only
+node clear-retired-data.mjs --key <key.json> --confirm --backup <new-file.json>
 ```
 
 `--confirm` refuses to run without `--backup`, and refuses a backup path that
 already exists. The backup is written before anything is deleted; it holds the
-pictures, so delete it once the app has been checked. Re-running is safe.
+pictures and members' private climbing records, so keep it private and delete it
+once the app has been checked. Re-running is safe.
 
 ## `wipe-firestore.mjs`
 

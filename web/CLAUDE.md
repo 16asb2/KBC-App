@@ -23,7 +23,9 @@ All six tabs have real content: Home, Schedule, Calendar, Members, Boulders (KBC
 
 The Home screen's supervisor conveniences are no longer among them — adding a new member, signing in an existing other climber, and punch donation are all ported. Punch donation is supervisor-only *by necessity* rather than by choice: it writes to two members' profiles, and `firestore.rules` permits a `users/{uid}` update only for yourself or as a supervisor, so a member attempting it would have the write rejected.
 
-- **Boulders → Personal mode**: logging climbs at non-KBC locations/problems. Self-contained (`personalProblems`, `climbLocations` collections); needs its own list/card/editor UI.
+None outstanding. Logging climbs outside KBC (own locations and problems,
+other grade scales) was in the app once and removed on 2026-12-22 by choice,
+not left undone; see `DESIGN.md`.
 
 See git log for exact scope per commit.
 
@@ -88,11 +90,6 @@ src/
 
   services/      — Firestore + Calendar I/O (modular Firebase SDK)
     profiles.ts, logbook.ts, boulders.ts, climblog.ts, calendar.ts
-    photoStore.ts       — photos live in `<collection>/{id}/media/main`, not as
-                          a field, so a query over the parent collection does
-                          not download them. boulders.ts and climblog.ts both
-                          go through it; scripts/migrate-photos.mjs moved the
-                          ones that predate it.
 
   context/
     AuthContext.tsx     — user, loading, signInWithGoogle(), signOut()

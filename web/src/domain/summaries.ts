@@ -1,6 +1,6 @@
 import type { Boulder } from '@/services/boulders'
 import { averageGradeIndex } from './gradeVote'
-import type { ClimbLocation, GradeSystem, PersonalClimb } from '@/services/climblog'
+import type { PersonalClimb } from '@/services/climblog'
 
 // The numbers behind the two summary screens, kept out of the components so
 // each bucket can be checked without rendering a chart. Ported from
@@ -213,22 +213,19 @@ export function setterTallies(boulders: Boulder[], limit = 8): SetterTally[] {
 export type GradeBar = { grade: string; sends: number; attempts: number }
 
 /**
- * Climbs per grade on one grade scale, split by whether they went.
+ * Climbs per KBC grade, split by whether they went.
  *
- * Grades with nothing on them are dropped — an axis of empty V0–V17 says less
- * than the four grades you actually climbed. KBC logs carry the established
- * grade (the wall's own), everything else the climber's own call.
+ * Grades with nothing on them are dropped: an axis of empty columns says less
+ * than the grades you actually climbed. A KBC log carries the boulder's grade
+ * when it was logged in `establishedGrade`. The scale is passed in because it
+ * lives in services/climblog.ts, which this file cannot import.
  */
-export function gradeBars(
-  climbs: PersonalClimb[],
-  system: GradeSystem,
-  scale: readonly string[],
-): GradeBar[] {
+export function gradeBars(climbs: PersonalClimb[], scale: readonly string[]): GradeBar[] {
   const sends = new Map<string, number>()
   const attempts = new Map<string, number>()
 
   for (const c of climbs) {
-    const grade = system === 'kbc' ? c.establishedGrade : c.personalGrade
+    const grade = c.establishedGrade
     if (!grade || !scale.includes(grade)) continue
     const bucket = c.type === 'ascent' ? sends : attempts
     bucket.set(grade, (bucket.get(grade) ?? 0) + 1)
@@ -266,52 +263,4 @@ export function climbStats(climbs: PersonalClimb[]): ClimbStats {
     perSession: sessions.size > 0 ? climbs.length / sessions.size : null,
     perMonth: months.size > 0 ? climbs.length / months.size : null,
   }
-}
-
-export type ClimbSection = { system: GradeSystem; title: string; bars: GradeBar[] }
-
-const SYSTEM_TITLES: Record<GradeSystem, string> = {
-  kbc: 'KBC grades',
-  'v-scale': 'V-scale',
-  font: 'Font scale',
-  yosemite: 'Yosemite (YDS)',
-}
-
-/** Which grade system a climb was logged against, via its location's sector. */
-function systemOf(climb: PersonalClimb, locations: ClimbLocation[]): GradeSystem {
-  if (climb.locationId === 'kbc') return 'kbc'
-  const sector = locations
-    .find((l) => l.id === climb.locationId)
-    ?.sectors.find((s) => s.name === climb.sectorId)
-  return sector?.gradeSystem ?? 'v-scale'
-}
-
-/**
- * One chart per grade scale in play, empty ones omitted.
- *
- * Grades from different scales cannot share an axis — V4 and Font 6C are not
- * the same column — so mixing locations means several charts rather than one
- * with a blended axis.
- */
-export function climbSections(
-  climbs: PersonalClimb[],
-  locations: ClimbLocation[],
-  scaleFor: (system: GradeSystem) => readonly string[],
-): ClimbSection[] {
-  const bySystem = new Map<GradeSystem, PersonalClimb[]>()
-  for (const c of climbs) {
-    const system = systemOf(c, locations)
-    const list = bySystem.get(system)
-    if (list) list.push(c)
-    else bySystem.set(system, [c])
-  }
-
-  const order: GradeSystem[] = ['kbc', 'v-scale', 'font', 'yosemite']
-  return order
-    .map((system) => ({
-      system,
-      title: SYSTEM_TITLES[system],
-      bars: gradeBars(bySystem.get(system) ?? [], system, scaleFor(system)),
-    }))
-    .filter((s) => s.bars.length > 0)
 }

@@ -3,7 +3,7 @@ import { formatLongDateWithYear, formatRelativeDateTime, relativeDayLabel } from
 
 // Ported from mobile@1cdfada/app/(tabs)/climblog.tsx's filter/sort/grouping logic.
 
-export type ClimbSort = 'newest' | 'oldest' | 'name-az' | 'name-za' | 'quality'
+export type ClimbSort = 'newest' | 'oldest' | 'name-az' | 'name-za'
 export type ClimbFilter = {
   type: 'all' | 'sent' | 'attempted'
   projectsOnly: boolean
@@ -33,8 +33,6 @@ export function filterAndSortClimbs(climbs: PersonalClimb[], filter: ClimbFilter
         return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
       case 'name-za':
         return b.name.localeCompare(a.name, undefined, { sensitivity: 'base' })
-      case 'quality':
-        return (b.quality || 0) - (a.quality || 0) || b.timestamp.localeCompare(a.timestamp)
       default:
         return b.timestamp.localeCompare(a.timestamp)
     }
