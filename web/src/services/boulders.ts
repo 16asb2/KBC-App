@@ -54,8 +54,7 @@ export type Grade = (typeof GRADES)[number]
 /**
  * Hold types that are meaningfully different at two sizes — a small crimp and
  * a large crimp are not the same problem. `Small `/`Large ` prefixes are a
- * naming convention, not a data structure: `baseHoldBadge()` in
- * `components/BadgeIcon.tsx` strips them to pick the drawing and the colour.
+ * naming convention, not a data structure.
  */
 export const SIZED_HOLDS = ['Jugs', 'Crimps', 'Slopers', 'Pinches'] as const
 

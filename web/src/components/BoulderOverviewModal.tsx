@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { BadgeIcon } from '@/components/BadgeIcon'
+import { BadgeList } from '@/components/BadgeList'
 import { GradeBar } from '@/components/GradeBar'
 import { WallTags } from '@/components/WallButtons'
 import { KBC } from '@/constants/theme'
@@ -200,11 +200,7 @@ export function BoulderOverviewModal({
 
         {sortedBadges.length > 0 && (
           <Section label="Community Badges">
-            <div className="flex flex-wrap gap-1">
-              {sortedBadges.map(({ badge, count }) => (
-                <BadgeIcon key={badge} label={badge} count={count} selected size="sm" />
-              ))}
-            </div>
+            <BadgeList badges={sortedBadges} />
           </Section>
         )}
 

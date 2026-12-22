@@ -1,19 +1,10 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { KBC } from '@/constants/theme'
-import { BADGE_COLOR, BadgeIcon, baseHoldBadge } from '@/components/BadgeIcon'
 import { GradeBar } from '@/components/GradeBar'
 import { computeAggregates, getPersonalStatus } from '@/domain/climbAggregates'
-import type { Boulder } from '@/services/boulders'
+import { averageVotePosition, gradeIndexFromPosition } from '@/domain/gradeVote'
+import { GRADES, type Boulder } from '@/services/boulders'
 import type { PersonalClimb } from '@/services/climblog'
-
-/**
- * How many badges the card shows.
- *
- * `computeAggregates` ranks five; the card shows four. Four 36px discs fit the
- * narrowest phone still in use (320px) with room to spare, and the overview
- * lists every badge, so nothing is only visible here.
- */
-const CARD_BADGES = 4
 
 // Ported from mobile@1cdfada/app/(tabs)/boulders.tsx's ClimbCard.
 export function BoulderCard({
@@ -44,7 +35,6 @@ export function BoulderCard({
     [logs, boulder.setterBadges],
   )
   const myLog = useMemo(() => getPersonalStatus(logs, uid), [logs, uid])
-  const shownBadges = agg.topBadges.slice(0, CARD_BADGES)
 
   const gradeVotesMap = useMemo(() => {
     const gv: Record<string, number> = { ...boulder.gradeVotes }
@@ -54,29 +44,23 @@ export function BoulderCard({
     return gv
   }, [boulder.gradeVotes, boulder.setterGradeVote])
 
-  // Which badge has been tapped to show its name, if any. The names are off the
-  // card by default — see BadgeIcon's `bare`.
-  const [namedBadge, setNamedBadge] = useState<string | null>(null)
+  // The band the community average lands in, as GradeBar draws it.
+  const avgPosition = averageVotePosition(Object.values(gradeVotesMap))
+  const gradeLabel = avgPosition === null ? 'Ungraded' : GRADES[gradeIndexFromPosition(avgPosition)]
 
-  // A named problem puts its name on the first line and everything else
-  // underneath. Unnamed, there is nothing to give the first line but the
-  // wall and the tape, so they move up into it.
-  const whereAndTape = [
-    boulder.locations.slice(0, 2).join(', ') || null,
-    boulder.tapeColor ? `${boulder.tapeColor} Tape` : null,
-  ]
-    .filter(Boolean)
-    .join('  |  ')
-  const title = boulder.name || whereAndTape || `Boulder #${boulder.number}`
-  const subtitle = boulder.name ? whereAndTape : ''
+  // A named problem puts its name on the first line and its walls underneath.
+  // Unnamed, the walls move up into the first line.
+  const walls = boulder.locations.slice(0, 2).join(', ')
+  const title = boulder.name || walls || `Boulder #${boulder.number}`
+  const subtitle = boulder.name ? walls : ''
 
   function stop(e: React.MouseEvent) {
     e.stopPropagation()
   }
 
   return (
-    // A div rather than a <button>, because the card contains buttons — the
-    // badges, Project, Like, Log — and a button inside a button is invalid
+    // A div rather than a <button>, because the card contains buttons —
+    // Project, Like, Log — and a button inside a button is invalid
     // HTML that browsers resolve however they like. role/tabIndex/onKeyDown
     // keep it reachable and operable from the keyboard.
     <div
@@ -130,44 +114,16 @@ export function BoulderCard({
         </div>
       </div>
 
-      <div className="mt-2">
-        <div className="min-w-0 space-y-1">
-          {shownBadges.length > 0 && (
-            <>
-              {/* The row swallows its own clicks: naming a badge is not
-                  opening the boulder, and BadgeIcon's onPress takes no event
-                  to stop the bubble with. Four 36px discs fit the narrowest
-                  phone — see CARD_BADGES. `overflow-hidden` is the belt and
-                  braces: a future badge count that does not fit clips rather
-                  than breaking the card open. */}
-              <div className="flex justify-end overflow-hidden" onClick={stop}>
-                <div className="flex shrink-0 flex-nowrap gap-1">
-                  {shownBadges.map((b) => (
-                    <BadgeIcon
-                      key={b}
-                      label={b}
-                      selected
-                      size="sm"
-                      bare
-                      onPress={() => setNamedBadge((prev) => (prev === b ? null : b))}
-                    />
-                  ))}
-                </div>
-              </div>
-              {/* Its own line, and one that is always present. Inline beside
-                  the discs there is only ~40px left for it, which is four
-                  characters of "Large Crimps". Reserving the line means
-                  naming a badge shifts nothing. */}
-              <p
-                className="h-[14px] truncate text-right text-[11px] font-bold"
-                style={{ color: namedBadge ? (BADGE_COLOR[baseHoldBadge(namedBadge)] ?? '#666') : undefined }}
-              >
-                {namedBadge ?? ' '}
-              </p>
-            </>
-          )}
-          <GradeBar votes={gradeVotesMap} compact />
-        </div>
+      <div className="mt-2 space-y-1">
+        <p className="flex gap-4 text-xs text-neutral-600">
+          <span>
+            <span className="font-bold text-neutral-400">Tape:</span> {boulder.tapeColor || '—'}
+          </span>
+          <span>
+            <span className="font-bold text-neutral-400">Grade:</span> {gradeLabel}
+          </span>
+        </p>
+        <GradeBar votes={gradeVotesMap} compact averageOnly />
       </div>
 
       {/* Row 4: actions */}
