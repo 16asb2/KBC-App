@@ -7,7 +7,6 @@ import {
 } from './memberDirectory'
 
 const jane = {
-  name: 'Jane Google',
   preferredName: 'JJ',
   legalName: 'Jane Q. Public',
   email: 'jane@example.com',
@@ -22,10 +21,10 @@ describe('directoryViewFor', () => {
 })
 
 describe('displayName', () => {
-  it('prefers the preferred name, then the account name', () => {
+  it('is the preferred name, and never falls back to a full name', () => {
     expect(displayName(jane)).toBe('JJ')
-    expect(displayName({ ...jane, preferredName: '' })).toBe('Jane Google')
-    expect(displayName({ name: undefined as unknown as string })).toBe('')
+    expect(displayName({ ...jane, preferredName: '' })).toBe('')
+    expect(displayName({})).toBe('')
   })
 })
 
@@ -35,9 +34,9 @@ describe('distinctLegalName', () => {
   })
 
   it('stays quiet when it would only repeat the display name', () => {
-    expect(distinctLegalName({ name: 'Sam Lee', legalName: ' sam lee ' })).toBeNull()
-    expect(distinctLegalName({ name: 'Sam Lee', legalName: '' })).toBeNull()
-    expect(distinctLegalName({ name: 'Sam Lee' })).toBeNull()
+    expect(distinctLegalName({ preferredName: 'Sam Lee', legalName: ' sam lee ' })).toBeNull()
+    expect(distinctLegalName({ preferredName: 'Sam Lee', legalName: '' })).toBeNull()
+    expect(distinctLegalName({ preferredName: 'Sam Lee' })).toBeNull()
   })
 })
 
@@ -57,11 +56,6 @@ describe('matchesDirectorySearch', () => {
     expect(matchesDirectorySearch(jane, 'example.com', 'full')).toBe(true)
     expect(matchesDirectorySearch(jane, 'work.example', 'full')).toBe(true)
     expect(matchesDirectorySearch(jane, 'example.com', 'limited')).toBe(false)
-  })
-
-  it('does not search the hidden account name in the limited view', () => {
-    expect(matchesDirectorySearch(jane, 'google', 'full')).toBe(true)
-    expect(matchesDirectorySearch(jane, 'google', 'limited')).toBe(false)
   })
 
   it('survives a hand-written record missing its fields', () => {

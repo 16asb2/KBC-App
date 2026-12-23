@@ -14,6 +14,7 @@ import {
   passState,
   type PassState,
 } from '@/domain/memberAccess'
+import { displayName as nameOf } from '@/domain/memberDirectory'
 import { parseAdditionalEmails, parseEmergencyContact } from '@/domain/memberProfile'
 import { accessPassLabel, isDatedPass, passFromDates } from '@/domain/membershipPass'
 import { formatPunchCount, hasPunchesLeft } from '@/domain/punchPass'
@@ -49,7 +50,7 @@ export function ProfilePage() {
   if (!profile || !user) return null
 
   const viewerIsAdmin = isAdmin(user.email, profile.isAdmin)
-  const displayName = profile.preferredName || profile.name
+  const displayName = nameOf(profile)
   const emergency = parseEmergencyContact(profile.emergencyContact)
   const otherEmails = parseAdditionalEmails(profile.additionalEmails)
 
@@ -81,11 +82,12 @@ export function ProfilePage() {
         }
       >
         <dl className="divide-y divide-neutral-100">
-          <Row label="Full legal name" hint="ask a supervisor to change this">
-            {profile.legalName || profile.name}
+          <Row label="Full legal name" hint="seen by KBC staff only · ask a supervisor to change it">
+            {profile.legalName || '—'}
           </Row>
-          <Row label="Google account name">{profile.name}</Row>
-          <Row label="Preferred name">{profile.preferredName || '—'}</Row>
+          <Row label="Preferred name" hint="what other members see">
+            {profile.preferredName || '—'}
+          </Row>
           <Row label="Google account email">{profile.email}</Row>
           {profile.preferredEmail && profile.preferredEmail !== profile.email && (
             <Row label="Preferred contact email">{profile.preferredEmail}</Row>
@@ -139,7 +141,7 @@ export function ProfilePage() {
 }
 
 function IdentityCard({ profile, onEdit }: { profile: UserProfile; onEdit: () => void }) {
-  const displayName = profile.preferredName || profile.name
+  const displayName = nameOf(profile)
 
   return (
     <div className="rounded-2xl p-5" style={{ backgroundColor: KBC.black }}>
@@ -161,8 +163,8 @@ function IdentityCard({ profile, onEdit }: { profile: UserProfile; onEdit: () =>
         )}
         <div className="min-w-0 flex-1">
           <p className="truncate text-xl font-extrabold text-white">{displayName}</p>
-          {profile.preferredName && (
-            <p className="truncate text-xs text-neutral-400">{profile.name}</p>
+          {profile.legalName && profile.legalName !== displayName && (
+            <p className="truncate text-xs text-neutral-400">{profile.legalName}</p>
           )}
           <p className="truncate text-sm text-neutral-400">
             {profile.preferredEmail || profile.email}

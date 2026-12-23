@@ -66,6 +66,10 @@ export function ProfileEditModal({
   }
 
   async function save() {
+    if (!preferredName.trim()) {
+      setErr('Please enter the name you would like to be shown by.')
+      return
+    }
     setSaving(true)
     setErr(null)
     try {
@@ -99,7 +103,7 @@ export function ProfileEditModal({
   return (
     <Modal onClose={onClose}>
       <h2 className="text-lg font-black text-neutral-900">Edit profile</h2>
-      <p className="mt-0.5 text-sm text-neutral-500">{profile.name}</p>
+      <p className="mt-0.5 text-sm text-neutral-500">{profile.preferredName}</p>
 
       <SectionHeading>Names</SectionHeading>
       {canEditLegalName ? (
@@ -108,19 +112,20 @@ export function ProfileEditModal({
             className="kbc-input"
             value={legalName}
             onChange={(e) => setLegalName(e.target.value)}
-            placeholder={profile.name}
           />
         </Field>
       ) : (
-        <Locked label="Full legal name" value={profile.legalName || profile.name} hint="Admins only" />
+        <Locked
+          label="Full legal name"
+          value={profile.legalName || '—'}
+          hint="Admins only · seen by KBC staff, not other members"
+        />
       )}
-      <Locked label="Google account name" value={profile.name} />
       <Field label="Preferred name (shown in the app)">
         <input
           className="kbc-input"
           value={preferredName}
           onChange={(e) => setPreferredName(e.target.value)}
-          placeholder={profile.name}
         />
       </Field>
 

@@ -27,8 +27,12 @@ export type EmergencyContact = {
 // should treat every PRIVATE field as possibly absent.
 export type UserProfile = {
   uid: string
-  name: string // Google account name (locked)
-  legalName?: string // legal name — admin-only editable; auto-set for manually created members
+  // STAFF (userStaff/{uid}: the member, supervisors and admins). Legal name —
+  // admin-only editable once set. There is no `name` any more: the Google
+  // account name used to sit here, readable by every member, and was dropped
+  // for the preferred name. See RETIRED_MAIN_FIELDS in domain/memberPrivacy.ts.
+  legalName?: string
+  legalNameKey?: string // STAFF. normaliseLegalName(legalName) — the claim lookup's key
   email?: string // PRIVATE. Google account email (locked)
   emailKey?: string // PRIVATE. `email` trimmed and lower-cased — the claim lookup's key
   photo: string | null
@@ -47,7 +51,7 @@ export type UserProfile = {
   waiverMembership?: string // PRIVATE. JSON WaiverRecord — Share Purchase for Lifetime Membership
   waiverLiability?: string // PRIVATE. JSON WaiverRecord — Release of Liability
   // User-editable profile fields
-  preferredName?: string // display name override
+  preferredName?: string // the name a member is shown by, everywhere
   additionalEmails?: string // PRIVATE. JSON string[]
   preferredEmail?: string // PRIVATE. selected contact email
   phone?: string // PRIVATE. international format

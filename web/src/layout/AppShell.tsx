@@ -3,6 +3,7 @@ import { InstallPrompt } from '@/components/InstallPrompt'
 import { NavIcon } from '@/components/NavIcon'
 import { useAuth } from '@/context/AuthContext'
 import { useProfile } from '@/context/ProfileContext'
+import { firstNameOf } from '@/domain/memberProfile'
 import { isPrivileged } from '@/domain/roles'
 import { KBC } from '@/constants/theme'
 import { initials } from '@/utils/name'
@@ -19,7 +20,7 @@ import { NAV_ITEMS } from './nav'
 function ProfileLink() {
   const { user } = useAuth()
   const { profile } = useProfile()
-  const name = profile?.preferredName || profile?.name || user?.displayName || ''
+  const name = profile?.preferredName || firstNameOf(user?.displayName)
   const photo = profile?.photo ?? user?.photoURL ?? null
 
   return (

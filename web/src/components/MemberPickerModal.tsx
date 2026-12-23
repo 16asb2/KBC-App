@@ -49,7 +49,8 @@ export function MemberPickerModal({
 
   useEffect(() => {
     let cancelled = false
-    getAllProfiles()
+    // Staff only — the desk's sheet — so it carries legal names.
+    getAllProfiles({ withStaff: true })
       .then((all) => {
         if (!cancelled) setMembers(all)
       })
@@ -79,7 +80,6 @@ export function MemberPickerModal({
           (m) =>
             !q ||
             (m.preferredName ?? '').toLowerCase().includes(q) ||
-            (m.name ?? '').toLowerCase().includes(q) ||
             (m.legalName ?? '').toLowerCase().includes(q),
         ),
     )
@@ -126,13 +126,13 @@ export function MemberPickerModal({
                 >
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-[15px] font-semibold text-neutral-900">
-                      {m.preferredName || m.name}
+                      {m.preferredName}
                     </p>
                     {/* The legal name rather than the address: this sheet is the desk's,
                         supervisors included, and a member's email is not
                         theirs to see. The legal name is what tells two
                         Sams apart, and what the ID at the desk says. */}
-                    {m.legalName && m.legalName !== (m.preferredName || m.name) && (
+                    {m.legalName && m.legalName !== m.preferredName && (
                       <p className="truncate text-xs text-neutral-500">{m.legalName}</p>
                     )}
                   </div>

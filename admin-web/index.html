@@ -1130,49 +1130,79 @@ async function signOut() { await auth.signOut(); driveToken = null; show('login-
 function normEmail(e) { return String(e||'').trim().toLowerCase(); }
 
 // ── PRIVATE MEMBER FIELDS ─────────────────────────────────────────────────────
-// A member's record is two documents. users/{uid} holds what every signed-in
-// member may see — names, pass, punches, roles. userPrivate/{uid} holds the
-// rest, and firestore.rules lets only the member and admins read it:
-// supervisors signed in here get names and passes, and blanks for these.
+// A member's record is three documents. users/{uid} holds what every
+// signed-in member may see — preferred name, pass, punches, roles.
+// userStaff/{uid} holds the legal name, which the member, supervisors and
+// admins may read. userPrivate/{uid} holds the rest, which only the member and
+// admins may read.
 //
-// Hand copy of web/src/domain/memberPrivacy.ts#PRIVATE_FIELDS, held to it by
-// memberPrivacy.adminMirror.test.ts there.
+// Hand copies of web/src/domain/memberPrivacy.ts#PRIVATE_FIELDS and
+// #STAFF_FIELDS, held to them by memberPrivacy.adminMirror.test.ts there.
+//
+// There is no `name` field any more. It held the Google account name, often a
+// full name, on the document every member reads; members are shown by their
+// preferred name, and firestore.rules refuses `name` and `legalName` on
+// users/{uid}.
 const PRIVATE_FIELDS=['email','emailKey','additionalEmails','preferredEmail','phone','emergencyContact','additionalComments','waiverMembership','waiverLiability'];
+const STAFF_FIELDS=['legalName','legalNameKey'];
 const USER_PRIVATE='userPrivate';
+const USER_STAFF='userStaff';
 function isPrivateField(k){ return PRIVATE_FIELDS.includes(k); }
-/** One write, divided between the two documents. emailKey follows email. */
-function splitMemberFields(fields){
-  const main={}, priv={};
-  Object.keys(fields).forEach(k=>{ (isPrivateField(k)?priv:main)[k]=fields[k]; });
-  if('email' in priv) priv.emailKey=normEmail(priv.email)||null;
-  return { main, priv };
+function isStaffField(k){ return STAFF_FIELDS.includes(k); }
+/** Mirrors web/src/domain/memberProfile.ts#normaliseLegalName: the key setup
+ *  looks a returning member up by. */
+function normLegalName(n){
+  return String(n||'').normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase().replace(/\s+/g,' ').trim();
 }
-/** The record as one object: the private document wins over any legacy copy
- *  still on the main one, which is where the fields lived before the move. */
-function mergePrivate(main, priv){
+/** The first word of a name: a member's preferred name when they chose none. */
+function firstName(n){ return String(n||'').trim().split(/\s+/)[0]||''; }
+/** One write, divided between the three documents. emailKey follows email and
+ *  legalNameKey follows legalName; a retired `name` is dropped. */
+function splitMemberFields(fields){
+  const main={}, priv={}, staff={};
+  Object.keys(fields).forEach(k=>{
+    if(k==='name') return;
+    (isPrivateField(k)?priv:isStaffField(k)?staff:main)[k]=fields[k];
+  });
+  if('email' in priv) priv.emailKey=normEmail(priv.email)||null;
+  if('legalName' in staff) staff.legalNameKey=normLegalName(staff.legalName)||null;
+  return { main, priv, staff };
+}
+/** The record as one object: the private and staff documents win over any
+ *  legacy copy still on the main one, which is where the fields used to live. */
+function mergePrivate(main, priv, staff){
   const out=Object.assign({}, main);
   if(priv) PRIVATE_FIELDS.forEach(k=>{ if(priv[k]!==undefined && priv[k]!==null) out[k]=priv[k]; });
+  if(staff) STAFF_FIELDS.forEach(k=>{ if(staff[k]!==undefined && staff[k]!==null) out[k]=staff[k]; });
   return out;
 }
 function stripPrivate(m){ const out={}; Object.keys(m).forEach(k=>{ if(!isPrivateField(k)) out[k]=m[k]; }); return out; }
 function privateRef(uid){ return db.collection(USER_PRIVATE).doc(uid); }
-/** Write both halves of a change to an existing member, the private one only
- *  if it has anything in it. Merged, so it touches only the keys given. */
+function staffRef(uid){ return db.collection(USER_STAFF).doc(uid); }
+/** Write every part of a change to an existing member, each only if it has
+ *  anything in it. Merged, so it touches only the keys given. */
 async function writeMember(uid, fields){
-  const { main, priv }=splitMemberFields(fields);
-  if(Object.keys(priv).length) await privateRef(uid).set(Object.assign(priv,{updatedAt:new Date().toISOString()}),{merge:true});
+  const { main, priv, staff }=splitMemberFields(fields);
+  const now=new Date().toISOString();
+  if(Object.keys(priv).length) await privateRef(uid).set(Object.assign(priv,{updatedAt:now}),{merge:true});
+  if(Object.keys(staff).length) await staffRef(uid).set(Object.assign(staff,{updatedAt:now}),{merge:true});
   if(Object.keys(main).length) await db.collection('users').doc(uid).update(main);
 }
-/** Every member, joined to their private half if this admin may read it. */
+/** Every member, joined to their private and staff parts. Only admins reach
+ *  this panel, and they may read both. */
 async function readAllMembers(){
-  const [usersSnap, privSnap]=await Promise.all([
+  const admin=!!(currentUser && currentUser.isAdmin);
+  const [usersSnap, privSnap, staffSnap]=await Promise.all([
     db.collection('users').get(),
-    currentUser && currentUser.isAdmin ? db.collection(USER_PRIVATE).get() : null,
+    admin ? db.collection(USER_PRIVATE).get() : null,
+    admin ? db.collection(USER_STAFF).get() : null,
   ]);
   const privByUid=new Map((privSnap?privSnap.docs:[]).map(d=>[d.id,d.data()]));
+  const staffByUid=new Map((staffSnap?staffSnap.docs:[]).map(d=>[d.id,d.data()]));
   return usersSnap.docs.map(d=>{
     const m=Object.assign({uid:d.id}, d.data());
-    return currentUser && currentUser.isAdmin ? mergePrivate(m, privByUid.get(d.id)) : stripPrivate(m);
+    delete m.name;
+    return admin ? mergePrivate(m, privByUid.get(d.id), staffByUid.get(d.id)) : stripPrivate(m);
   });
 }
 function adminOnly(what){
@@ -1244,6 +1274,10 @@ async function claimStaffRecord(user) {
 
   const oldUid = record.uid;
   const stored = Object.assign({}, record); delete stored.uid;
+  // The legal name is on the record's staff document, which the rules let
+  // the owner of the address read.
+  try { const sd = await staffRef(oldUid).get(); if (sd.exists) Object.assign(stored, sd.data()); }
+  catch(e) { console.warn('[Auth] Could not read the legal name on', oldUid, e); }
   const now = new Date().toISOString();
 
   // The address the record was filed under is kept alongside the new one rather
@@ -1259,7 +1293,6 @@ async function claimStaffRecord(user) {
   // that is the whole of what may be overwritten here. The pass, the punches,
   // the dates, memberSince: none of it is any business of somebody signing in.
   const joined = Object.assign({}, stored, {
-    name: user.displayName || stored.name || user.email,
     email: user.email,
     photo: user.photoURL || null,
     linkedFrom: oldUid,
@@ -1269,11 +1302,13 @@ async function claimStaffRecord(user) {
     lastUpdatedAt: now,
   }, others.length ? { additionalEmails: JSON.stringify(others) } : {});
   // An email match is proof of identity, so the private half crosses whole.
-  const { main: linked, priv } = splitMemberFields(joined);
+  const { main: linked, priv, staff } = splitMemberFields(joined);
+  if (!linked.preferredName) linked.preferredName = firstName(staff.legalName) || firstName(user.displayName);
 
   await db.collection('users').doc(user.uid).set(linked);
   await privateRef(user.uid).set(Object.assign(priv, { updatedAt: now }));
-  logActivity('Joined their account to an existing record', linked.legalName||linked.name, 'matched by email');
+  if (staff.legalName) await staffRef(user.uid).set(Object.assign(staff, { updatedAt: now }));
+  logActivity('Joined their account to an existing record', staff.legalName||linked.preferredName, 'matched by email');
 
   // The original is now a copy of what was just written, and removing it is
   // part of the join rather than tidying afterwards: left standing it is a
@@ -1291,6 +1326,8 @@ async function claimStaffRecord(user) {
   // Its private half is a copy now too. Listed nowhere, so a failure is noted
   // rather than shown — and the rules refuse it for one written before
   // emailKey existed.
+  try { await staffRef(oldUid).delete(); }
+  catch(e) { console.warn('[Auth] Left the old staff record in place for', oldUid, e); }
   try { await privateRef(oldUid).delete(); }
   catch(e) { console.warn('[Auth] Left the old private record in place for', oldUid, e); }
   return linked;
@@ -1484,7 +1521,7 @@ function accessRank(m) {
   return passOf(m) !== 'none' ? 1 : 2;
 }
 
-function smartName(m) { return m.preferredName || m.legalName || m.name || ''; }
+function smartName(m) { return m.preferredName || m.legalName || ''; }
 
 /**
  * Smart Sort: recency bucket, then access, then the exact last sign-in, then
@@ -1664,8 +1701,8 @@ async function confirmPass(i) {
       membershipConfirmed:true, pendingMembership:null, pendingPunches:null,
       amendedBy:currentUser.email, amendedAt:new Date().toISOString(),
     });
-    logActivity('Confirmed a pass', m.legalName||m.name, accessPassName(m));
-    toast(`${m.legalName||m.name||'Member'} — pass confirmed`);
+    logActivity('Confirmed a pass', m.legalName||m.preferredName, accessPassName(m));
+    toast(`${m.legalName||m.preferredName||'Member'} — pass confirmed`);
     loadMembers();
   } catch(e) { toast('Error: '+e.message,true); }
 }
@@ -1676,7 +1713,7 @@ async function confirmPass(i) {
  */
 async function denyPass(i) {
   if(!adminOnly('Denying a pass')) return;
-  const m=memberView[i], name=m.legalName||m.name||'this member';
+  const m=memberView[i], name=m.legalName||m.preferredName||'this member';
   if(!confirm(`Deny ${name}'s ${accessPassName(m)}?\n\nThe pass is removed and they are left holding nothing.`)) return;
   try {
     await db.collection('users').doc(m.uid).update({
@@ -2258,12 +2295,11 @@ function importPayload(r, now) {
   const p=r.provided, m=r.existing||null, out={};
   ['legalName','preferredName','phone','membershipAccessPass','membershipConfirmed','membershipStart','membershipExpiry','punchPassRemaining','isSupervisor','isAdmin','memberSince']
     .forEach(f=>{ if(p[f]!==undefined) out[f]=p[f]; });
-  // name is the display name the app shows, derived the same way a hand-added
-  // member's is. Only recomputed when the file touches one of its inputs.
-  if(p.legalName!==undefined || p.preferredName!==undefined){
+  // Every member is shown by a preferred name. A row that leaves it blank, on
+  // a record without one, gets the first word of the legal name.
+  if(!out.preferredName && !(m && m.preferredName)){
     const legal=p.legalName ?? (m && m.legalName) ?? '';
-    const preferred=p.preferredName ?? (m && m.preferredName) ?? '';
-    out.name=preferred||legal||r.email;
+    if(firstName(legal)) out.preferredName=firstName(legal);
   }
   // The emergency contact is one JSON blob, so a row supplying only the phone
   // has to be merged into what is stored — writing it whole would drop the name
@@ -2289,24 +2325,25 @@ async function runImport() {
   const now=new Date().toISOString();
   try {
     // Batched: a few hundred sequential writes is slow enough that an admin
-    // would reasonably think the page had hung. Each row is up to two writes
-    // now (main and private), so 200 rows leaves headroom under Firestore's
-    // 500-write batch limit.
-    for(let i=0;i<rows.length;i+=200){
+    // would reasonably think the page had hung. Each row is up to three writes
+    // now (main, private and staff), so 150 rows leaves headroom under
+    // Firestore's 500-write batch limit.
+    for(let i=0;i<rows.length;i+=150){
       const batch=db.batch();
-      rows.slice(i,i+200).forEach(r=>{
+      rows.slice(i,i+150).forEach(r=>{
         const payload=importPayload(r,now);
-        // Each row is two documents — see PRIVATE MEMBER FIELDS. Both writes
-        // sit in the same batch, so a row is never half-imported.
+        // Each row is three documents — see PRIVATE MEMBER FIELDS. All the
+        // writes sit in the same batch, so a row is never half-imported.
         if(r.verdict==='update'){
           // Merged, not replaced: the stored record holds plenty no CSV carries.
-          const { main, priv }=splitMemberFields(Object.assign({}, payload, { amendedBy:currentUser.email, amendedAt:now }));
+          const { main, priv, staff }=splitMemberFields(Object.assign({}, payload, { amendedBy:currentUser.email, amendedAt:now }));
           batch.set(db.collection('users').doc(r.uid), main, { merge:true });
           if(Object.keys(priv).length) batch.set(privateRef(r.uid), Object.assign(priv,{updatedAt:now}), { merge:true });
+          if(Object.keys(staff).length) batch.set(staffRef(r.uid), Object.assign(staff,{updatedAt:now}), { merge:true });
         } else {
           const ref=db.collection('users').doc();
-          const { main, priv }=splitMemberFields(Object.assign({
-            name:r.email, membershipAccessPass:'none', membershipConfirmed:true, punchPassRemaining:0,
+          const { main, priv, staff }=splitMemberFields(Object.assign({
+            membershipAccessPass:'none', membershipConfirmed:true, punchPassRemaining:0,
             membershipStart:null, membershipExpiry:null,
             isSupervisor:false, isAdmin:false, memberSince:now,
           }, payload, {
@@ -2314,6 +2351,7 @@ async function runImport() {
           }));
           batch.set(ref, main);
           batch.set(privateRef(ref.id), Object.assign(priv,{updatedAt:now}));
+          if(Object.keys(staff).length) batch.set(staffRef(ref.id), Object.assign(staff,{updatedAt:now}));
         }
       });
       await batch.commit();
@@ -2372,9 +2410,10 @@ async function addMember() {
   if (!adminOnly('Adding a member here')) return;
   try {
     const ref = db.collection('users').doc();
-    const { main, priv } = splitMemberFields({
-      legalName: legal, name: preferred || legal,
-      ...(preferred && { preferredName: preferred }),
+    const { main, priv, staff } = splitMemberFields({
+      legalName: legal,
+      // Shown to other members; blank means the first word of the legal name.
+      preferredName: preferred || firstName(legal),
       email, ...(phone && { phone }),
       ...(ecObj && { emergencyContact: ecObj }),
       membershipAccessPass: pass,
@@ -2395,6 +2434,7 @@ async function addMember() {
     // details — which the app asks them for — rather than details for nobody.
     await ref.set(main);
     await privateRef(ref.id).set(Object.assign(priv, { updatedAt: new Date().toISOString() }));
+    await staffRef(ref.id).set(Object.assign(staff, { updatedAt: new Date().toISOString() }));
     logActivity('Added a member', legal, describeMemberEdit({}, main));
     toast(`${legal} added!`);
     toggleAddForm();
@@ -2503,7 +2543,7 @@ function renderMembersTable() {
     // Smart Sort is precomputed over the whole directory, so by the time the
     // sort reaches this it is an ordinary number like every other column.
     if(col==='smart')return smartRankOf(m);
-    if(col==='legalName')return m.legalName||m.name||'';
+    if(col==='legalName')return m.legalName||m.preferredName||'';
     if(col==='membershipAccessPass')return accessPassName(m);
     // Flags and counts sort as numbers, so the ones that are set group together
     // rather than ordering by the word the cell happens to render.
@@ -2570,13 +2610,13 @@ function renderMembersTable() {
     ${th('incomplete','Profile')}
   </tr></thead><tbody>${memberView.map((m,i)=>{
     const ec=emergency(m), w=waiverOf(m), gaps=memberGaps(m), changed=lastChangedAt(m), by=lastChangedBy(m);
-    return `<tr class="row-link" onclick="openEditModal(${i})" title="Open ${txt(m.legalName||m.name)}">
+    return `<tr class="row-link" onclick="openEditModal(${i})" title="Open ${txt(m.legalName||m.preferredName)}">
     <td class="col-smart" title="${txt(smartReason(m))}"><span style="font-size:12px;color:var(--muted)">#${smartRankOf(m)}</span></td>
-    <td class="col-name"><strong>${txt(m.legalName||m.name)}</strong>${(()=>{const c=claimedRoles(m);return c?` <span class="badge" style="background:#e0860022;color:#e08600" title="When this member joined their account to an existing record, that record was ${[c.isAdmin?'an admin':'',c.isSupervisor?'a supervisor':''].filter(Boolean).join(' and ')}. Permissions are never carried across automatically — check who this is, then open them and tick the boxes to grant them. Saving clears this flag.">Roles to review</span>`:''})()}</td>
+    <td class="col-name"><strong>${txt(m.legalName||m.preferredName)}</strong>${(()=>{const c=claimedRoles(m);return c?` <span class="badge" style="background:#e0860022;color:#e08600" title="When this member joined their account to an existing record, that record was ${[c.isAdmin?'an admin':'',c.isSupervisor?'a supervisor':''].filter(Boolean).join(' and ')}. Permissions are never carried across automatically — check who this is, then open them and tick the boxes to grant them. Saving clears this flag.">Roles to review</span>`:''})()}</td>
     <td style="font-size:12px" title="${by?'Last changed by '+txt(by):''}">${changed?fmtDate(changed):dash}</td>
     <td style="text-align:center">${m.isAdmin?'<span class="badge badge-red">ADM</span>':'<span style="color:#ddd">—</span>'}</td>
     <td style="text-align:center">${m.isSupervisor?'<span class="badge badge-blue">SUP</span>':'<span style="color:#ddd">—</span>'}</td>
-    <td ${dim}>${m.preferredName&&m.preferredName!==(m.legalName||m.name)?txt(m.preferredName):dash}</td>
+    <td ${dim}>${m.preferredName&&m.preferredName!==(m.legalName||m.preferredName)?txt(m.preferredName):dash}</td>
     <td style="font-size:12px">${txt(m.email)}</td>
     <td style="font-size:12px">${txt(m.phone)}</td>
     <td>${accessPassCell(m,i)}</td>
@@ -2613,7 +2653,7 @@ function filterMembers(rows) {
 
   return rows.filter(m=>{
     if(q){
-      const hay=[m.legalName,m.name,m.preferredName,m.email].map(v=>String(v||'').toLowerCase());
+      const hay=[m.legalName,m.preferredName,m.email].map(v=>String(v||'').toLowerCase());
       if(!hay.some(h=>h.includes(q))) return false;
     }
     if(pass==='pending'){ if(passOf(m)==='none'||isConfirmed(m)) return false; }
@@ -2645,8 +2685,8 @@ function openEditModal(i) {
     : '';
   claimNote.style.display=claimed?'':'none';
   const m=editingMember;
-  document.getElementById('edit-modal-name').textContent=m.legalName||m.name||'Edit Member';
-  document.getElementById('edit-legal').value=m.legalName||m.name||'';
+  document.getElementById('edit-modal-name').textContent=m.legalName||m.preferredName||'Edit Member';
+  document.getElementById('edit-legal').value=m.legalName||'';
   document.getElementById('edit-preferred').value=m.preferredName||'';
   document.getElementById('edit-email').value=m.email||'';
   document.getElementById('edit-phone').value=m.phone||'';
@@ -2759,11 +2799,12 @@ async function saveEdit() {
   const ecRel=document.getElementById('edit-ec-rel').value.trim();
   const ecPhone=document.getElementById('edit-ec-phone').value.trim();
   const ecObj=(ecName||ecRel||ecPhone)?JSON.stringify({name:ecName,relationship:ecRel,phone:ecPhone}):null;
-  const legalName=document.getElementById('edit-legal').value.trim()||editingMember.legalName||editingMember.name;
-  const preferredName=document.getElementById('edit-preferred').value.trim();
+  const legalName=document.getElementById('edit-legal').value.trim()||editingMember.legalName||'';
+  // Never blank: it is the name the member is shown by everywhere.
+  const preferredName=document.getElementById('edit-preferred').value.trim()||editingMember.preferredName||firstName(legalName);
   const phone=document.getElementById('edit-phone').value.trim();
   const updates={
-    legalName, name: preferredName||legalName,
+    ...(legalName && { legalName }),
     ...(preferredName && { preferredName }),
     ...(phone && { phone }),
     ...(ecObj && { emergencyContact: ecObj }),
@@ -2806,7 +2847,7 @@ async function saveEdit() {
   try {
     await writeMember(editingMember.uid, updates);
     const changes=describeMemberEdit(editingMember, updates);
-    if(changes) logActivity('Edited a member', editingMember.legalName||editingMember.name, changes);
+    if(changes) logActivity('Edited a member', editingMember.legalName||editingMember.preferredName, changes);
     toast('Member updated'); closeEditModal(); loadMembers();
   } catch(e) { toast('Error: '+e.message,true); }
 }
@@ -2814,11 +2855,12 @@ async function saveEdit() {
  *  supervisor stopped there leaves the member intact rather than half-gone. */
 async function deleteMemberRecord(uid) {
   await privateRef(uid).delete();
+  await staffRef(uid).delete();
   await db.collection('users').doc(uid).delete();
 }
 async function deleteMember(i) {
   if (!adminOnly('Deleting a member')) return;
-  const m=memberView[i], name=m.legalName||m.name||'this member';
+  const m=memberView[i], name=m.legalName||m.preferredName||'this member';
   if (!confirm(`Permanently delete "${name}"?\n\nThis cannot be undone.`)) return;
   try { await deleteMemberRecord(m.uid); logActivity('Deleted a member', name); toast(`${name} removed`); loadMembers(); }
   catch(e) { toast('Error: '+e.message,true); }
@@ -2826,7 +2868,7 @@ async function deleteMember(i) {
 async function deleteMemberFromModal() {
   if (!editingMember) return;
   if (!adminOnly('Deleting a member')) return;
-  const name=editingMember.legalName||editingMember.name||'this member';
+  const name=editingMember.legalName||editingMember.preferredName||'this member';
   if (!confirm(`Permanently delete "${name}"?\n\nThis CANNOT be undone. All their data will be removed.`)) return;
   try {
     await deleteMemberRecord(editingMember.uid);
@@ -3523,7 +3565,7 @@ async function backupAllToDrive() {
     await uploadToDrive(`KBC_Backup_${today()}.json`,new Blob([JSON.stringify({exportedAt:new Date().toISOString(),counts:{users:users.length,logs:logs.length,boulders:boulders.length},users,logs,boulders},null,2)],{type:'application/json'}),'application/json','backup');
 
     toast('Saving members CSV… (2/5)');
-    await uploadToDrive(`KBC_Members_${today()}.csv`,new Blob([toCSV([['Legal Name','Preferred Name','Email','Access Pass','Member Since','Expiry','Punches','Supervisor','Admin','Waiver'],...users.sort((a,b)=>(a.legalName||a.name||'').localeCompare(b.legalName||b.name||'')).map(m=>[m.legalName||m.name,m.preferredName||'',m.email,accessPassText(m),fmtDate(m.memberSince),fmtDate(m.membershipExpiry),m.punchPassRemaining||0,m.isSupervisor?'Yes':'No',m.isAdmin?'Yes':'No',m.waiverLiability?'Signed':'No'])])],{type:'text/csv'}),'text/csv','members');
+    await uploadToDrive(`KBC_Members_${today()}.csv`,new Blob([toCSV([['Legal Name','Preferred Name','Email','Access Pass','Member Since','Expiry','Punches','Supervisor','Admin','Waiver'],...users.sort((a,b)=>(a.legalName||a.preferredName||'').localeCompare(b.legalName||b.preferredName||'')).map(m=>[m.legalName||m.preferredName,m.preferredName||'',m.email,accessPassText(m),fmtDate(m.memberSince),fmtDate(m.membershipExpiry),m.punchPassRemaining||0,m.isSupervisor?'Yes':'No',m.isAdmin?'Yes':'No',m.waiverLiability?'Signed':'No'])])],{type:'text/csv'}),'text/csv','members');
 
     toast('Saving sign-in book CSV… (3/5)');
     await uploadToDrive(`KBC_SignInBook_${today()}.csv`,new Blob([toCSV([['Date/Time','Member','Access Type','Notes','Amended By','Amended At'],...logs.map(e=>[fmt(e.timestamp),e.userName,e.accessType,e.notes,e.amendedBy,e.amendedAt?fmtDate(e.amendedAt):''])])],{type:'text/csv'}),'text/csv','logbook');

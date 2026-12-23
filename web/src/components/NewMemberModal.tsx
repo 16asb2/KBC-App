@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { KBC } from '@/constants/theme'
+import { firstNameOf } from '@/domain/memberProfile'
 import { createNewMemberProfile } from '@/services/profiles'
 import type { EmergencyContact, UserProfile } from '@/types/member'
 import { Modal } from './Modal'
@@ -45,12 +46,13 @@ export function NewMemberModal({
     setSaving(true)
     try {
       const ec: EmergencyContact = { name: en, relationship: er, phone: ep }
-      const pn = preferredName.trim()
+      // Shown to other members; blank means the first word of the legal name.
+      const pn = preferredName.trim() || firstNameOf(ln)
       const mp = memberPhone.trim()
       // Passed into the creation rather than written after it: a supervisor
       // may create a walk-in's private details but not edit them afterwards.
       const newMember = await createNewMemberProfile(ln, em, ec, createdByEmail, {
-        preferredName: pn || undefined,
+        preferredName: pn,
         phone: mp && mp !== '1' ? (mp.startsWith('+') ? mp : `+${mp}`) : undefined,
       })
 
@@ -79,7 +81,7 @@ export function NewMemberModal({
         <div className="flex flex-col items-center gap-3 py-8 text-center">
           <span className="text-5xl">✅</span>
           <p className="text-lg font-extrabold text-black">
-            {created.preferredName || created.legalName || created.name} was successfully added
+            {created.preferredName || created.legalName} was successfully added
           </p>
           <p className="text-sm text-neutral-500">
             Their member profile is created. Next they need to sign the release of liability.
@@ -96,11 +98,11 @@ export function NewMemberModal({
       ) : (
         <div className="space-y-3">
           <SectionLabel>Member Info</SectionLabel>
-          <Field label="Full Legal Name *">
+          <Field label="Full Legal Name * (seen by KBC staff only)">
             <input className="kbc-input" value={legalName} onChange={(e) => setLegalName(e.target.value)} placeholder="e.g. Jane Smith" />
           </Field>
-          <Field label="Preferred Name (shown in app)">
-            <input className="kbc-input" value={preferredName} onChange={(e) => setPreferredName(e.target.value)} placeholder="e.g. Jane" />
+          <Field label="Preferred Name (what other members see)">
+            <input className="kbc-input" value={preferredName} onChange={(e) => setPreferredName(e.target.value)} placeholder={firstNameOf(legalName) || 'e.g. Jane'} />
           </Field>
           <Field label="Phone Number">
             <input className="kbc-input" type="tel" value={memberPhone} onChange={(e) => setMemberPhone(e.target.value)} placeholder="+1 613 555 0123" />

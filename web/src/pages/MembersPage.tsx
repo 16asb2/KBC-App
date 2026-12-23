@@ -66,8 +66,9 @@ export function MembersPage() {
     setLoading(true)
     try {
       // Admins read and edit whole records; nobody else may read the private
-      // half, and the rules would refuse it if asked.
-      const members = await getAllProfiles({ withPrivate: viewerIsAdmin })
+      // half, and the rules would refuse it if asked. Legal names are for every
+      // viewer of this screen — it is staff-only (see App.tsx).
+      const members = await getAllProfiles({ withPrivate: viewerIsAdmin, withStaff: true })
       setAllMembers(members)
       return members
     } catch (e) {
@@ -191,7 +192,7 @@ export function MembersPage() {
               className="flex w-full items-center gap-3 p-3.5 text-left"
             >
               <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-neutral-200 text-sm font-extrabold text-neutral-600">
-                {initials(m.name)}
+                {initials(displayName(m))}
               </div>
               <div className="min-w-0 flex-1">
                 <p className="truncate text-[15px] font-semibold text-neutral-900">

@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { useAuth } from '@/context/AuthContext'
 import { useProfile } from '@/context/ProfileContext'
+import { firstNameOf } from '@/domain/memberProfile'
 import { isAdmin, isPrivileged } from '@/domain/roles'
 import type { CalendarActor } from '@/domain/calendarPermissions'
 import type { CalendarUser } from '@/services/calendar'
@@ -30,7 +31,7 @@ export function useCalendarUser(): {
 
   return useMemo(() => {
     if (!user || !profile) return { calendarUser: null, actor: null, privileged }
-    const name = profile.preferredName || profile.name
+    const name = profile.preferredName || firstNameOf(user.displayName)
     return {
       calendarUser: {
         uid: profile.uid,

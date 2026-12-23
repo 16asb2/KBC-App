@@ -47,7 +47,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     setProfileLoading(true)
     setProfileError(null)
     try {
-      let p = await findOrLinkProfile(user.uid, user.displayName ?? '', user.email ?? '', user.photoURL)
+      let p = await findOrLinkProfile(user.uid, user.email ?? '', user.photoURL)
       if (p) {
         // Auto-transition membership status on every sign-in (e.g. expire outdated memberships)
         const updated = await checkAndClearLapsedPass(p, user.email ?? 'unknown')

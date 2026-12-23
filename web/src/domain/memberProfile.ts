@@ -127,27 +127,11 @@ export function normaliseLegalName(name: string | undefined | null): string {
 }
 
 /**
- * Every record filed under a legal name.
- *
- * The legal name is the identity the gym keeps its records under, and it is now
- * the whole of how a returning member is found. Email is not enough and never
- * was: a member's address changes, the sheet has the one they used in 2019, and
- * matching on it alone greeted people of years' standing as strangers.
- *
- * All of them are returned, not the single unambiguous one. Two Jane Smiths are
- * a real possibility and the previous version answered that by matching neither
- * — which reads as "we have never heard of you" and quietly created a third
- * Jane Smith. Who they are is a question with an answer, and the person signing
- * in is the one who knows it, so the setup form asks rather than guessing.
+ * The first word of a name — what a member is called when they have not
+ * chosen a preferred name. 'Jane Q. Public' is 'Jane'.
  */
-export function findRecordsByLegalName<
-  T extends Pick<UserProfile, 'uid' | 'legalName'>,
->(profiles: T[], legalName: string, excludeUid: string): T[] {
-  const target = normaliseLegalName(legalName)
-  if (!target) return []
-  return profiles.filter(
-    (p) => p.uid !== excludeUid && normaliseLegalName(p.legalName) === target,
-  )
+export function firstNameOf(name: string | undefined | null): string {
+  return (name ?? '').trim().split(/\s+/)[0] ?? ''
 }
 
 /**

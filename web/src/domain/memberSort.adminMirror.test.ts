@@ -77,9 +77,9 @@ function loadAdminSmartSort(): AdminApi {
 const NOW = new Date('2026-09-03T12:00:00.000Z')
 const daysAgo = (days: number) => new Date(NOW.getTime() - days * 86_400_000).toISOString()
 
-function member(over: Partial<SortableMember> & { name: string }): SortableMember & { uid: string } {
+function member(over: Partial<SortableMember> & { preferredName: string }): SortableMember & { uid: string } {
   return {
-    uid: over.name,
+    uid: over.preferredName,
     membershipAccessPass: 'none',
     membershipConfirmed: true,
     punchPassRemaining: 0,
@@ -90,22 +90,22 @@ function member(over: Partial<SortableMember> & { name: string }): SortableMembe
 // One of each shape the two rules have an opinion about, including what a real
 // directory is actually full of: half-written rows and imported names.
 const FIXTURES = [
-  member({ name: 'RegularWithPass', lastSignInAt: daysAgo(2), membershipAccessPass: 'annual' }),
-  member({ name: 'RegularNoPass', lastSignInAt: daysAgo(3) }),
-  member({ name: 'SameWeekWithPass', lastSignInAt: daysAgo(6), membershipAccessPass: 'annual' }),
-  member({ name: 'PunchHolder', lastSignInAt: daysAgo(40), punchPassRemaining: 5 }),
+  member({ preferredName: 'RegularWithPass', lastSignInAt: daysAgo(2), membershipAccessPass: 'annual' }),
+  member({ preferredName: 'RegularNoPass', lastSignInAt: daysAgo(3) }),
+  member({ preferredName: 'SameWeekWithPass', lastSignInAt: daysAgo(6), membershipAccessPass: 'annual' }),
+  member({ preferredName: 'PunchHolder', lastSignInAt: daysAgo(40), punchPassRemaining: 5 }),
   member({
-    name: 'Unconfirmed',
+    preferredName: 'Unconfirmed',
     lastSignInAt: daysAgo(40),
     membershipAccessPass: 'annual',
     membershipConfirmed: false,
   }),
-  member({ name: 'StaleWithPass', lastSignInAt: daysAgo(200), membershipAccessPass: 'annual' }),
-  member({ name: 'BoughtTodayNeverIn', membershipAccessPass: 'annual' }),
-  member({ name: 'Imported' }),
-  member({ name: 'AlsoImported' }),
-  member({ name: 'BrokenTimestamp', lastSignInAt: 'not a date' }),
-  member({ name: 'FutureStamp', lastSignInAt: daysAgo(-3) }),
+  member({ preferredName: 'StaleWithPass', lastSignInAt: daysAgo(200), membershipAccessPass: 'annual' }),
+  member({ preferredName: 'BoughtTodayNeverIn', membershipAccessPass: 'annual' }),
+  member({ preferredName: 'Imported' }),
+  member({ preferredName: 'AlsoImported' }),
+  member({ preferredName: 'BrokenTimestamp', lastSignInAt: 'not a date' }),
+  member({ preferredName: 'FutureStamp', lastSignInAt: daysAgo(-3) }),
 ]
 
 describe('admin-web mirrors the Smart Sort rule', () => {
@@ -125,14 +125,14 @@ describe('admin-web mirrors the Smart Sort rule', () => {
   it('ranks a directory in exactly the same order', () => {
     const mirrored = [...FIXTURES]
       .sort((a, b) => admin.compareSmart(a, b, NOW.getTime()))
-      .map((m) => m.name)
-    expect(mirrored).toEqual(smartSortMembers(FIXTURES, NOW).map((m) => m.name))
+      .map((m) => m.preferredName)
+    expect(mirrored).toEqual(smartSortMembers(FIXTURES, NOW).map((m) => m.preferredName))
   })
 
   it('agrees on who is an active member, record by record', () => {
     for (const m of FIXTURES) {
-      expect({ name: m.name, active: admin.isActiveMember(m) }).toEqual({
-        name: m.name,
+      expect({ preferredName: m.preferredName, active: admin.isActiveMember(m) }).toEqual({
+        preferredName: m.preferredName,
         active: isActiveMember(m, NOW),
       })
     }

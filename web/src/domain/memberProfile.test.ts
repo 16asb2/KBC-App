@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   findProfileByEmailIn,
-  findRecordsByLegalName,
+  firstNameOf,
   carriesRolesAcross,
   isProfileComplete,
   mergeAdditionalEmails,
@@ -157,44 +157,13 @@ describe('normaliseLegalName', () => {
   })
 })
 
-describe('findRecordsByLegalName', () => {
-  const row = (over = {}) => ({ uid: 'imported_1', email: 'onfile@example.com', legalName: 'Jane Smith', ...over })
-
-  it('finds the record filed under that name', () => {
-    expect(findRecordsByLegalName([row()], 'Jane Smith', 'uid-new').map((r) => r.uid)).toEqual([
-      'imported_1',
-    ])
-  })
-
-  it('matches whatever the case, accents or spacing', () => {
-    expect(findRecordsByLegalName([row()], '  jane   SMITH ', 'u')).toHaveLength(1)
-    expect(findRecordsByLegalName([row({ legalName: 'José Núñez' })], 'jose nunez', 'u')).toHaveLength(1)
-  })
-
-  it('returns every match rather than giving up on two', () => {
-    // The version this replaces matched only when exactly one record carried
-    // the name — so two Jane Smiths read as "we have never heard of you" and
-    // quietly became three. Who they are has an answer; the form asks.
-    const rows = [row(), row({ uid: 'imported_2', email: 'other@example.com' })]
-    expect(findRecordsByLegalName(rows, 'Jane Smith', 'uid-new').map((r) => r.uid)).toEqual([
-      'imported_1',
-      'imported_2',
-    ])
-  })
-
-  it('finds records a member has really used, which is the point', () => {
-    const used = row({ waiverMembership: '{"signedAt":"x"}', lastSignInAt: '2026-08-30T18:00:00.000Z' })
-    expect(findRecordsByLegalName([used], 'Jane Smith', 'uid-new')).toHaveLength(1)
-  })
-
-  it('never offers the caller their own record', () => {
-    expect(findRecordsByLegalName([row({ uid: 'uid-new' })], 'Jane Smith', 'uid-new')).toEqual([])
-  })
-
-  it('refuses an empty name rather than matching every nameless record', () => {
-    const rows = [row({ legalName: '' }), row({ uid: 'i2', legalName: undefined })]
-    expect(findRecordsByLegalName(rows, '   ', 'uid-new')).toEqual([])
-    expect(findRecordsByLegalName(rows, '', 'uid-new')).toEqual([])
+describe('firstNameOf', () => {
+  it('is the first word of a name', () => {
+    expect(firstNameOf('Jane Q. Public')).toBe('Jane')
+    expect(firstNameOf('  Sam   Lee ')).toBe('Sam')
+    expect(firstNameOf('Cher')).toBe('Cher')
+    expect(firstNameOf('')).toBe('')
+    expect(firstNameOf(undefined)).toBe('')
   })
 })
 
