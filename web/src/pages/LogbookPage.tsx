@@ -83,7 +83,7 @@ export function LogbookPage() {
   const pendingCount = entries.filter((e) => e.status === 'pending').length
 
   async function handleVerify(entry: LogEntry) {
-    const verifier = profile?.preferredName || profile?.name || user?.email || 'Supervisor'
+    const verifier = profile?.preferredName || 'Supervisor'
     setBusyId(entry.id)
     try {
       await verifyLogEntry(entry.id, verifier)

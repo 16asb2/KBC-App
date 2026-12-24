@@ -4,7 +4,7 @@ import { OnboardingHeader } from '@/components/OnboardingHeader'
 import { KBC, tint } from '@/constants/theme'
 import { useAuth } from '@/context/AuthContext'
 import { useProfile } from '@/context/ProfileContext'
-import { carriesRolesAcross, parseEmergencyContact } from '@/domain/memberProfile'
+import { carriesRolesAcross, firstNameOf, parseEmergencyContact } from '@/domain/memberProfile'
 import {
   completeMemberProfile,
   findRecordsForLegalName,
@@ -67,6 +67,7 @@ export function NewMemberSetupPage() {
 
     setLooking(true)
     try {
+      setPreferredName((prev) => prev || firstNameOf(ln))
       const found = await findRecordsForLegalName(user.uid, ln)
       setCandidates(found)
       setStep(found.length ? 'confirm' : 'details')
@@ -96,7 +97,7 @@ export function NewMemberSetupPage() {
   function claim(record: UserProfile) {
     setChosen(record)
     setLegalName(record.legalName || legalName)
-    setPreferredName(record.preferredName ?? '')
+    setPreferredName(record.preferredName || firstNameOf(record.legalName || legalName))
     setMemberPhone('')
     setContactEmail(user?.email ?? '')
     setEcName('')
@@ -129,7 +130,9 @@ export function NewMemberSetupPage() {
     setSaving(true)
     try {
       const ec: EmergencyContact = { name: en, relationship: er, phone: ep }
-      const pn = preferredName.trim() || undefined
+      // Every member is shown by a preferred name; left blank, it is the first
+      // word of the legal name.
+      const pn = preferredName.trim() || firstNameOf(ln)
       const mp = memberPhone.trim()
       const phone = mp ? (mp.startsWith('+') ? mp : `+${mp}`) : undefined
       const preferredEmail = contactEmail.trim() || undefined
@@ -138,7 +141,6 @@ export function NewMemberSetupPage() {
         await completeMemberProfile(
           user.uid,
           {
-            name: user.displayName ?? user.email ?? '',
             photo: user.photoURL,
             legalName: ln,
             emergencyContact: ec,
@@ -152,7 +154,6 @@ export function NewMemberSetupPage() {
         await saveSetupProfile(
           user.uid,
           {
-            name: user.displayName ?? user.email ?? '',
             email: user.email ?? '',
             photo: user.photoURL,
           },
@@ -289,7 +290,7 @@ export function NewMemberSetupPage() {
 
             <SectionHeader>Member Info</SectionHeader>
 
-            <Field label="Full Legal Name *">
+            <Field label="Full Legal Name * (seen by KBC staff only)">
               <input
                 className="kbc-input"
                 value={legalName}
@@ -298,12 +299,12 @@ export function NewMemberSetupPage() {
               />
             </Field>
 
-            <Field label="Preferred Name (shown in app)">
+            <Field label="Preferred Name (what other members see)">
               <input
                 className="kbc-input"
                 value={preferredName}
                 onChange={(e) => setPreferredName(e.target.value)}
-                placeholder="e.g. Jane"
+                placeholder={firstNameOf(legalName) || 'e.g. Jane'}
               />
             </Field>
 

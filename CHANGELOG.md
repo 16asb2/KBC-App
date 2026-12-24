@@ -4,6 +4,17 @@ All notable changes to KBC Scheduler are documented here.
 
 ---
 
+## [Unreleased] — 2026-12-23, legal names for staff only
+
+### Changed
+- **Only supervisors, admins and the member themselves can see a legal name.** It moved off the member record every member can read into a document of its own. The Members tab, the desk's member picker and the admin panel still show it to staff; a member sees their own on their profile.
+- **Everyone is shown by their preferred name.** Members without one were given the first word of their legal name. Setup, the desk's *Add New Member* and the admin panel fill it in the same way when left blank. The Google account name is no longer stored or shown.
+- **Past sign-in book entries show preferred names,** for the climber and for the supervisor who confirmed them.
+- **Finding a returning member at setup** now asks the database for the exact name typed, instead of downloading every member's record to search it.
+
+### Security
+- The rules refuse a legal name or a Google account name on the member record anyone can read, and let a member look up others' legal names only by typing one exactly.
+
 ## [Unreleased] — 2026-12-22, Log Book by day, one wall per boulder
 
 ### Changed

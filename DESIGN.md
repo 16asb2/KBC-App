@@ -143,8 +143,8 @@ Device
 
 ```
 users/{uid}:
-  name:               string        // Google account name (locked)
-  legalName:          string?       // admin-only editable
+  // name and legalName were here until 2026-12-23; see "Legal names for staff
+  // only". The legal name is in userStaff/{uid}; the Google name is not kept.
   email:              string        // Google account email (locked)
   photo:              string | null
   membershipAccessPass: 'annual' | '8month' | '4month' | '1month'
@@ -157,7 +157,7 @@ users/{uid}:
   membershipStart:    string | null // ISO — start of current paid period
   membershipExpiry:   string | null // ISO — end of current paid period
   waiverLiability:    string?       // JSON WaiverRecord
-  preferredName:      string?
+  preferredName:      string        // what every screen shows; always set
   additionalEmails:   string?       // JSON string[]
   preferredEmail:     string?
   phone:              string?
@@ -494,9 +494,47 @@ apps that read both shapes and write only the new one, then
 `scripts/migrate-private-fields.mjs`. Phase 2 (an open question above) closes
 the old shape off once nothing writes it.
 
-**Still visible to every member,** by design: names, pass and its dates,
-punches, roles, member-since and last sign-in. Staff addresses appear in
-`amendedBy` and in the sign-in book.
+**Still visible to every member,** by design: the preferred name, pass and its
+dates, punches, roles, member-since and last sign-in. Staff addresses appear in
+`amendedBy`. The legal name stopped being visible on 2026-12-23 — see below.
+
+## Legal names for staff only (2026-12-23)
+
+A third document, **`userStaff/{uid}`**, holds `legalName` and `legalNameKey`
+(the name as `normaliseLegalName` reduces it). The member, supervisors and
+admins can read it; other members cannot. Supervisors need the legal name —
+waivers are signed against it and they check ID against it at the desk — and
+`userPrivate` is closed to them, so it could go in neither existing document.
+
+**`name` is gone.** `users/{uid}.name` held the Google account name, often a
+full name, and was every screen's fallback. Every member is now shown by
+`preferredName`, which is always set: setup and the desk default it to the
+first word of the legal name, and `scripts/move-legal-names.mjs` gave one to
+every record without. `firestore.rules` refuses `name` and `legalName` on any
+write to `users/{uid}` (`writesRetiredNames`), so neither can come back.
+
+**Finding a returning member.** Setup used to read every `users/{uid}` and
+match the typed legal name in the browser, which handed the whole membership's
+legal names to anyone signing up. Now it writes the typed name to the member's
+own `userStaff/{uid}`, then queries `userStaff` for the same `legalNameKey`.
+The rules allow that query only for the key on the caller's own document, so
+a record can be found by typing its exact name and never by browsing. A claim
+by name is checked by comparing the two staff documents' keys.
+
+| | `userStaff/{uid}` |
+|---|---|
+| The member | read; write their own |
+| Another member | find the records under a name they typed — their own key only |
+| Supervisor | read all; create a walk-in's (`manual_*`) |
+| Admin | read, write, delete |
+| Someone signing in | read the record filed under their verified address |
+
+**Past entries.** The script also rewrote the sign-in book: each entry's
+`userName` to its member's preferred name, and `verifiedBy` to the confirming
+supervisor's preferred name where it matched exactly one member's old name or
+address. Entries of deleted members were left as they were. Boulder comments,
+calendar entries and the activity log (admins only) still hold names as they
+were written.
 
 ---
 

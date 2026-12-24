@@ -34,8 +34,7 @@ const testEnv = await createTestEnv(import.meta.url)
 /** A main record as it looks after the migration: no address on it. */
 function main(overrides = {}) {
   return {
-    name: 'Test Member',
-    legalName: 'Test Member',
+    preferredName: 'Test',
     photo: null,
     membershipAccessPass: 'none',
     membershipConfirmed: true,
@@ -282,9 +281,11 @@ test("a member cannot delete a private record filed under someone else's address
 })
 
 test('a legal-name claim cannot read the private half of the record it claimed', async () => {
-  await seed('users', 'manual_1', main({ legalName: 'Jane Public' }))
+  await seed('users', 'manual_1', main())
+  await seed('userStaff', 'manual_1', { legalName: 'Jane Public', legalNameKey: 'jane public' })
   await seed('userPrivate', 'manual_1', priv('jane.old@example.com'))
-  await seed('users', 'uid-claimer', main({ legalName: 'Jane Public', linkedFrom: 'manual_1' }))
+  await seed('users', 'uid-claimer', main({ linkedFrom: 'manual_1' }))
+  await seed('userStaff', 'uid-claimer', { legalName: 'Jane Public', legalNameKey: 'jane public' })
   const db = asUser('uid-claimer', 'stranger@example.com')
   await assertFails(getDoc(doc(db, 'userPrivate', 'manual_1')))
   // The main record still goes, as it always could — the membership is

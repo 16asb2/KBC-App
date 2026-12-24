@@ -28,8 +28,7 @@ const testEnv = await createTestEnv(import.meta.url)
 /** A member profile shaped the way createNewMemberProfile() writes one. */
 function profile(overrides = {}) {
   return {
-    name: 'Test Member',
-    legalName: 'Test Member',
+    preferredName: 'Test',
     email: 'member@example.com',
     photo: null,
     membershipAccessPass: 'none',
@@ -344,13 +343,26 @@ test('an unauthenticated caller cannot write profiles', async () => {
 
 // ─── delete: removing the record a member has just claimed ───────────────────
 
-/** A record written before its owner ever signed in, and their claim of it. */
-async function seedClaim(recordOver = {}, claimerOver = {}) {
+/** A legal name's staff document, keyed the way withLegalNameKey keys it. */
+async function seedStaff(id, legalNameKey) {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'userStaff', id), { legalName: legalNameKey, legalNameKey })
+  })
+}
+
+/**
+ * A record written before its owner ever signed in, and their claim of it.
+ * The legal names are on the two staff documents; `keys` sets them.
+ */
+async function seedClaim(recordOver = {}, claimerOver = {}, keys = {}) {
+  const { record = 'test member', claimer = 'test member' } = keys
   await seed('imported_1', profile({ email: 'onfile@example.com', ...recordOver }))
   await seed(
     'uid-claimer',
     profile({ email: 'claimer@example.com', linkedFrom: 'imported_1', ...claimerOver }),
   )
+  if (record !== null) await seedStaff('imported_1', record)
+  if (claimer !== null) await seedStaff('uid-claimer', claimer)
   return asUser('uid-claimer', 'claimer@example.com')
 }
 
@@ -359,9 +371,15 @@ test('a member can delete the pre-registration record they claimed', async () =>
   await assertSucceeds(deleteDoc(doc(db, 'users', 'imported_1')))
 })
 
-test('the claim tolerates case and padding in the legal name', async () => {
-  const db = await seedClaim({ legalName: '  test member  ' }, { legalName: 'Test Member' })
-  await assertSucceeds(deleteDoc(doc(db, 'users', 'imported_1')))
+test('a legal name left on the main records no longer counts as a claim', async () => {
+  // Legal names live in userStaff now; matching copies left on two main
+  // records by an unfinished move prove nothing the rules will look at.
+  const db = await seedClaim(
+    { legalName: 'Test Member' },
+    { legalName: 'Test Member' },
+    { record: null, claimer: null },
+  )
+  await assertFails(deleteDoc(doc(db, 'users', 'imported_1')))
 })
 
 test('the email-linked member can delete a record already signed in at the desk', async () => {
@@ -372,7 +390,6 @@ test('the email-linked member can delete a record already signed in at the desk'
     'imported_1',
     profile({
       email: 'claimer@example.com',
-      legalName: 'Someone Else Entirely',
       lastSignInAt: '2026-08-30T18:00:00.000Z',
     }),
   )
@@ -382,7 +399,7 @@ test('the email-linked member can delete a record already signed in at the desk'
 })
 
 test('a member cannot delete a record under a different legal name', async () => {
-  const db = await seedClaim({ legalName: 'Someone Else' })
+  const db = await seedClaim({}, {}, { record: 'someone else' })
   await assertFails(deleteDoc(doc(db, 'users', 'imported_1')))
 })
 
@@ -417,7 +434,7 @@ test('a name claim now reaches records with real history', async () => {
 test('a record with no legal name cannot be claimed by a member without one', async () => {
   // Empty matching empty would make every nameless record claimable by every
   // member who has not filled one in.
-  const db = await seedClaim({ legalName: '' }, { legalName: '' })
+  const db = await seedClaim({}, {}, { record: '', claimer: '' })
   await assertFails(deleteDoc(doc(db, 'users', 'imported_1')))
 })
 

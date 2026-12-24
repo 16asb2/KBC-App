@@ -37,8 +37,8 @@ export type SortableMember = {
   membershipConfirmed: boolean
   punchPassRemaining?: number
   lastSignInAt?: string
-  name?: string
   preferredName?: string
+  legalName?: string
 }
 
 /**
@@ -121,7 +121,7 @@ export function accessRank(member: SortableMember): 0 | 1 | 2 {
 
 /** The name a list shows them under, for the last tie-break. */
 function displayName(member: SortableMember): string {
-  return (member.preferredName || member.name) ?? ''
+  return member.preferredName || member.legalName || ''
 }
 
 /**

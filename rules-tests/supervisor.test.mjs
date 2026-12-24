@@ -19,8 +19,7 @@ const testEnv = await createTestEnv(import.meta.url)
 
 function member(overrides = {}) {
   return {
-    name: 'Test Member',
-    legalName: 'Test Member',
+    preferredName: 'Test',
     photo: null,
     membershipAccessPass: 'none',
     membershipConfirmed: true,
@@ -195,7 +194,7 @@ test('a supervisor cannot create a record that already holds a pass or a role', 
 test('an admin can still change anything, and delete', async () => {
   await setup()
   const db = asUser('uid-admin', 'admin@example.com')
-  await assertSucceeds(updateDoc(jane(db), { isSupervisor: true, legalName: 'Jane Q', membershipConfirmed: true }))
+  await assertSucceeds(updateDoc(jane(db), { isSupervisor: true, preferredName: 'Jane Q', membershipConfirmed: true }))
   await assertSucceeds(deleteDoc(jane(db)))
 })
 

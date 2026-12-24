@@ -116,7 +116,7 @@ export function HomePage() {
   const displayName = profile.preferredName || user.displayName || user.email || 'Unknown'
 
   function nameOf(target: SignInTarget) {
-    return target.isSelf ? displayName : target.profile.preferredName || target.profile.name
+    return target.isSelf ? displayName : target.profile.preferredName || 'This member'
   }
 
   /** The one-sign-in-per-day refusal, worded for whoever it is about. */
@@ -256,7 +256,7 @@ export function HomePage() {
   ) {
     if (!profile || !user) return
     setPunchChoice(null)
-    const donorName = donor.preferredName || donor.name
+    const donorName = donor.preferredName || 'The donor'
     if (!canSpendPunches(donor.punchPassRemaining, cost)) {
       notifyInfo(`${donorName} does not have enough punches left for that.`)
       return
@@ -418,7 +418,7 @@ export function HomePage() {
 
   /** "You have" / "Jane has", naming whoever the punches belong to. */
   function punchOwnerPhrase(spend: PunchSpend): string {
-    if (spend.donor) return `${spend.donor.preferredName || spend.donor.name} has`
+    if (spend.donor) return `${spend.donor.preferredName || 'The donor'} has`
     return spend.target.isSelf ? 'You have' : `${nameOf(spend.target)} has`
   }
 
@@ -529,7 +529,7 @@ export function HomePage() {
           createdByEmail={user.email ?? ''}
           onCreated={(member) => {
             setShowNewMember(false)
-            const targetName = member.legalName || member.name
+            const targetName = member.legalName || member.preferredName || ''
             navigate(
               `/waiver/liability?targetUid=${encodeURIComponent(member.uid)}&targetName=${encodeURIComponent(targetName)}`,
             )

@@ -37,7 +37,7 @@ export function AdminManagementPage() {
     if ((member.email ?? '').toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase()) return
 
     const newValue = !member.isAdmin
-    const name = member.preferredName || member.name
+    const name = member.preferredName || member.legalName || 'this member'
     const confirmed = window.confirm(
       newValue
         ? `Give ${name} full admin access? They will be able to manage members, supervisors, and other admins.`
@@ -82,7 +82,7 @@ export function AdminManagementPage() {
             const isSuperAdmin = (member.email ?? '').toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase()
             const isLocked = isSelf || isSuperAdmin
             const hasAdmin = isAdmin(member.email, member.isAdmin)
-            const displayName = member.preferredName || member.name
+            const displayName = member.preferredName || member.legalName || ''
             const isSavingThis = saving === member.uid
 
             return (

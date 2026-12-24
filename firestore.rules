@@ -57,9 +57,7 @@ service cloud.firestore {
     function isCallersName(name) {
       return name == request.auth.token.get('name', '') ||
         name == request.auth.token.get('email', '') ||
-        (memberDocExists() && (
-          name == memberDoc().data.get('preferredName', '') ||
-          name == memberDoc().data.get('name', '')));
+        (memberDocExists() && name == memberDoc().data.get('preferredName', ''));
     }
 
     // Entries carry the phone's clock as an ISO string, which rules cannot
@@ -282,17 +280,34 @@ service cloud.firestore {
       return recordEmailIsCallers(uid, resource.data);
     }
 
-    function claimedByLegalName() {
-      return resource.data.get('legalName', '').trim().lower() != '' &&
-        resource.data.get('legalName', '').trim().lower() ==
-          memberDoc().data.get('legalName', '').trim().lower();
+    // The legal names live in userStaff now, keyed as normaliseLegalName
+    // reduces them, so the comparison is of the two staff documents' keys.
+    function legalNameKeyOf(u) {
+      return exists(/databases/$(database)/documents/userStaff/$(u))
+        ? get(/databases/$(database)/documents/userStaff/$(u)).data.get('legalNameKey', '')
+        : '';
+    }
+
+    function claimedByLegalName(uid) {
+      return legalNameKeyOf(uid) != '' && legalNameKeyOf(uid) == legalNameKeyOf(request.auth.uid);
     }
 
     function claimsThisRecord(uid) {
       return isAuthenticated() &&
         memberDocExists() &&
         memberDoc().data.get('linkedFrom', '') == uid &&
-        (claimedByEmail(uid) || claimedByLegalName());
+        (claimedByEmail(uid) || claimedByLegalName(uid));
+    }
+
+    // `legalName` moved to userStaff/{uid} and `name`, the Google account name,
+    // was dropped (2026-12-23): both were readable by every member here. No
+    // write may put either back. One leaving them as they are is fine — that
+    // is any edit to a record scripts/move-legal-names.mjs has not reached —
+    // and so is one removing them.
+    function writesRetiredNames() {
+      let next = request.resource.data;
+      return next.keys().hasAny(['name', 'legalName']) &&
+        (resource == null || next.diff(resource.data).affectedKeys().hasAny(['name', 'legalName']));
     }
 
     // A member may update their own access/purchase state as long as they
@@ -404,16 +419,18 @@ service cloud.firestore {
       // Admins can create any profile and supervisors a blank walk-in;
       // authenticated users can self-register as long as they don't grant
       // themselves admin or supervisor privileges.
-      allow create: if isAdminUser() ||
+      allow create: if !writesRetiredNames() && (
+                       isAdminUser() ||
                        (isSupervisorOrAdmin() && isBlankNewMember()) ||
                        (isAuthenticated() &&
                         request.auth.uid == uid &&
                         request.resource.data.get('isAdmin', false) == false &&
                         request.resource.data.get('isSupervisor', false) == false) ||
-                       linksOwnExistingProfile(uid);
+                       linksOwnExistingProfile(uid));
       // Removing a member is an admin's call. Nothing at the desk deletes one.
       allow delete: if isAdminUser() || claimsThisRecord(uid);
-      allow update: if isAdminUser() ||
+      allow update: if !writesRetiredNames() && (
+                       isAdminUser() ||
                        (isSupervisorOrAdmin() && isSupervisorDeskUpdate()) ||
                        (isAuthenticated() &&
                         request.auth.uid == uid &&
@@ -429,7 +446,69 @@ service cloud.firestore {
                         resource.data.membershipAccessPass != 'none' &&
                         request.resource.data.membershipAccessPass == 'none' &&
                         request.resource.data.diff(resource.data).affectedKeys()
-                          .hasOnly(['membershipAccessPass', 'lastUpdatedBy', 'lastUpdatedAt']));
+                          .hasOnly(['membershipAccessPass', 'lastUpdatedBy', 'lastUpdatedAt'])));
+    }
+
+    // ── userStaff/{uid} ───────────────────────────────────────────────────────
+    // The legal name, and legalNameKey: the same name as normaliseLegalName in
+    // web/src/domain/memberProfile.ts reduces it. A document of its own because
+    // supervisors need the legal name — it is what the waivers are signed
+    // against and what they check ID against at the desk — and the rest of the
+    // membership does not: users/{uid} is readable by everyone, and
+    // userPrivate/{uid} by no supervisor.
+    //
+    //   get     the member, supervisors and admins; and someone signing in
+    //           whose verified address is on the record — that is proof of
+    //           identity, and the name crosses with the rest of it.
+    //   list    supervisors and admins (the directory); or, for anyone, the
+    //           documents whose key equals the key on their own staff
+    //           document. That is how setup finds a returning member's record:
+    //           it writes the name they typed to their own document, then asks
+    //           for the records filed under it. They can find a record only by
+    //           typing its exact name, never browse for one.
+    //   create  the member for themselves, admins, and a supervisor adding a
+    //           walk-in at the desk (manual_ ids, which no Google account has).
+    //   update  the member and admins. The app shows the field as admin-only;
+    //           this is no looser than it was on users/{uid}.
+    //   delete  admins; or a member removing the staff document of the record
+    //           they have just claimed, once that record is gone.
+    match /userStaff/{uid} {
+      function isOwner() {
+        return isAuthenticated() && request.auth.uid == uid;
+      }
+
+      function filedUnderCallersEmail() {
+        return tokenEmailKey() != '' &&
+          exists(/databases/$(database)/documents/userPrivate/$(uid)) &&
+          get(/databases/$(database)/documents/userPrivate/$(uid)).data.get('emailKey', '') == tokenEmailKey();
+      }
+
+      function wellFormed() {
+        let d = request.resource.data;
+        return d.keys().hasOnly(['legalName', 'legalNameKey', 'updatedAt']) &&
+          d.get('legalName', '') is string && d.get('legalName', '').size() <= 200 &&
+          d.get('legalNameKey', '') is string && d.get('legalNameKey', '').size() <= 200 &&
+          d.get('legalNameKey', '') == d.get('legalNameKey', '').lower();
+      }
+
+      function claimedAndGone() {
+        return isAuthenticated() &&
+          memberDocExists() &&
+          memberDoc().data.get('linkedFrom', '') == uid &&
+          !exists(/databases/$(database)/documents/users/$(uid));
+      }
+
+      allow get:    if isOwner() || isSupervisorOrAdmin() || filedUnderCallersEmail();
+      // A bare comparison against the caller's own key: a list rule is checked
+      // against the query, and only an equality on the field can satisfy it.
+      allow list:   if isSupervisorOrAdmin() ||
+                       (legalNameKeyOf(request.auth.uid) != '' &&
+                        resource.data.legalNameKey == legalNameKeyOf(request.auth.uid));
+      allow create: if isAdminUser() ||
+                       (isOwner() && wellFormed()) ||
+                       (isSupervisorOrAdmin() && uid.matches('manual_.*') && wellFormed());
+      allow update: if isAdminUser() || (isOwner() && wellFormed());
+      allow delete: if isAdminUser() || claimedAndGone();
     }
 
     // ── userPrivate/{uid} ─────────────────────────────────────────────────────

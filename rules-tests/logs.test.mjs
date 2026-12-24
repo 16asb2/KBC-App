@@ -50,6 +50,8 @@ test.beforeEach(async () => {
   await testEnv.clearFirestore()
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore()
+    // `name` is the retired account-name field: still on records the move
+    // script has not reached, and no longer a name anyone may write under.
     await setDoc(doc(db, 'users', 'jane'), { name: 'Jane Doe', preferredName: 'Janey' })
     await setDoc(doc(db, 'users', 'bob'), { name: 'Bob', preferredName: 'Bobby' })
     await setDoc(doc(db, 'users', 'sup'), { name: 'Sup', isSupervisor: true })
@@ -74,9 +76,13 @@ test('a member can record their own purchases', async () => {
 })
 
 test('any name the member goes by is accepted', async () => {
-  await assertSucceeds(add(asUser('jane'), entry({ userName: 'Jane Doe' })))
+  await assertSucceeds(add(asUser('jane'), entry({ userName: 'Janey' })))
   await assertSucceeds(add(asUser('jane', { name: 'J. Doe' }), entry({ userName: 'J. Doe' })))
   await assertSucceeds(add(asUser('jane'), entry({ userName: 'jane@example.com' })))
+})
+
+test("the record's retired account name is not one of them", async () => {
+  await assertFails(add(asUser('jane'), entry({ userName: 'Jane Doe' })))
 })
 
 test('a member cannot write an entry for or as someone else', async () => {

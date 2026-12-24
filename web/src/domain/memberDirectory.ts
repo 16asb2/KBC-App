@@ -9,12 +9,9 @@ import type { UserProfile } from '@/types/member'
  * screen. Email, phone, emergency contact, waivers, staff notes and roles are
  * not theirs to browse.
  *
- * This is a bound on the SCREEN, not on the data. firestore.rules lets every
- * signed-in member read every `users/{uid}` document, because the setup flow
- * has to find a pre-registered record to claim before its owner has an
- * account; a supervisor who opens the network tab still gets the whole
- * record. Closing that means moving the private fields into a document of
- * their own, which is a separate change. See DESIGN.md.
+ * The data is bound the same way: the private fields are in `userPrivate`,
+ * which supervisors cannot read, and the legal name in `userStaff`, which only
+ * staff (and the member) can. See DESIGN.md.
  *
  * A supervisor's desk duties on the Home tab — signing members in, spending
  * and donating punches, recording a purchase for an admin to confirm — are
@@ -26,11 +23,16 @@ export function directoryViewFor(viewerIsAdmin: boolean): DirectoryView {
   return viewerIsAdmin ? 'full' : 'limited'
 }
 
-type Named = Pick<UserProfile, 'name' | 'preferredName' | 'legalName'>
+type Named = Pick<UserProfile, 'preferredName' | 'legalName'>
 
-/** The name a member goes by: their preferred name, else their account name. */
-export function displayName(m: Named): string {
-  return m.preferredName || m.name || ''
+/**
+ * The name a member goes by, which is their preferred name. Every record has
+ * one — setup asks for it, and scripts/move-legal-names.mjs gave each record
+ * without one the first word of its legal name. A Google account name used to
+ * be the fallback; it often is a full name, and was dropped.
+ */
+export function displayName(m: Pick<UserProfile, 'preferredName'>): string {
+  return m.preferredName ?? ''
 }
 
 /**
@@ -59,7 +61,7 @@ export function matchesDirectorySearch(
   if (!term) return true
   const fields =
     view === 'full'
-      ? [m.preferredName, m.name, m.legalName, m.email, m.preferredEmail]
+      ? [m.preferredName, m.legalName, m.email, m.preferredEmail]
       : [displayName(m), m.legalName]
   return fields.some((f) => (f ?? '').toLowerCase().includes(term))
 }

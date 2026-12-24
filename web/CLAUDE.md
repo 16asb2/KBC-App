@@ -67,8 +67,9 @@ src/
                           methods beside it, and isActiveMember(). Mirrored by
                           hand in admin-web/ and held to it by
                           memberSort.adminMirror.test.ts
-    memberPrivacy.ts    — which profile fields are private (PRIVATE_FIELDS)
-                          and live in userPrivate/{uid}, not users/{uid};
+    memberPrivacy.ts    — which profile fields are private (PRIVATE_FIELDS,
+                          in userPrivate/{uid}) and which staff-only
+                          (STAFF_FIELDS — the legal name, in userStaff/{uid});
                           split/merge helpers. Mirrored by hand in admin-web/
                           and held to it by memberPrivacy.adminMirror.test.ts
     roles.ts            — isAdminFor()/isAdmin()/isPrivileged()
@@ -133,14 +134,17 @@ which pass someone bought with whether it had been approved. The pass is
 keeps an identical copy of the ids and labels, and `firestore.rules` gates
 `membershipConfirmed` specifically, so all three have to move together.
 
-**A member's record is two documents.** `users/{uid}` is readable by every
-signed-in member; `userPrivate/{uid}` (email, phone, emergency contact, notes,
+**A member's record is three documents.** `users/{uid}` is readable by every
+signed-in member; `userStaff/{uid}` (the legal name) by the member, supervisors
+and admins; `userPrivate/{uid}` (email, phone, emergency contact, notes,
 waivers) only by the member and admins. `services/profiles.ts` splits every
 write and joins every read, so the rest of the app handles one `UserProfile` —
-in which every private field may simply be absent, because the reader is a
-supervisor. Load others' private fields only for admins
-(`getAllProfiles({ withPrivate: true })`). See `domain/memberPrivacy.ts` and
-the *Private member details* section of `DESIGN.md`.
+in which the staff and private fields may simply be absent, because of who is
+reading. Load others' legal names only for staff
+(`getAllProfiles({ withStaff: true })`) and their private fields only for
+admins (`withPrivate`). A member is shown by `preferredName` and nothing else:
+there is no `name` field. See `domain/memberPrivacy.ts` and the *Private member
+details* and *Legal names for staff only* sections of `DESIGN.md`.
 
 **Data-format constraint — keep `JSON.stringify()` on nested member fields.** `emergencyContact`, `additionalEmails` and `pendingMembership` are stored as JSON-*stringified strings*, not native Firestore maps. This originated as a workaround for the old Expo app's hand-rolled REST decoder, which is now gone — but it still binds, for two reasons that aren't going away:
 

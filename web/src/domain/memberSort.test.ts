@@ -21,7 +21,7 @@ function daysAgo(days: number): string {
 
 function member(overrides: Partial<SortableMember> = {}): SortableMember {
   return {
-    name: 'Test Member',
+    preferredName: 'Test Member',
     membershipAccessPass: 'none',
     membershipConfirmed: true,
     punchPassRemaining: 0,
@@ -85,8 +85,8 @@ describe('accessRank', () => {
 
 describe('compareMembersSmart', () => {
   it('puts the more recent visitor first', () => {
-    const recent = member({ name: 'Zoe', lastSignInAt: daysAgo(1) })
-    const older = member({ name: 'Adam', lastSignInAt: daysAgo(200) })
+    const recent = member({ preferredName: 'Zoe', lastSignInAt: daysAgo(1) })
+    const older = member({ preferredName: 'Adam', lastSignInAt: daysAgo(200) })
     expect(compareMembersSmart(recent, older, NOW)).toBeLessThan(0)
   })
 
@@ -94,12 +94,12 @@ describe('compareMembersSmart', () => {
     // Six days apart, so both are in the same bucket — which is the whole point
     // of bucketing: on a raw timestamp the pass would never break a tie at all.
     const withPass = member({
-      name: 'Adam',
+      preferredName: 'Adam',
       lastSignInAt: daysAgo(6),
       membershipAccessPass: 'annual',
       membershipConfirmed: true,
     })
-    const without = member({ name: 'Zoe', lastSignInAt: daysAgo(1) })
+    const without = member({ preferredName: 'Zoe', lastSignInAt: daysAgo(1) })
     expect(compareMembersSmart(withPass, without, NOW)).toBeLessThan(0)
   })
 
@@ -114,30 +114,30 @@ describe('compareMembersSmart', () => {
   })
 
   it('orders by the exact visit once bucket and access agree', () => {
-    const a = member({ name: 'Zoe', lastSignInAt: daysAgo(2) })
-    const b = member({ name: 'Adam', lastSignInAt: daysAgo(5) })
+    const a = member({ preferredName: 'Zoe', lastSignInAt: daysAgo(2) })
+    const b = member({ preferredName: 'Adam', lastSignInAt: daysAgo(5) })
     expect(compareMembersSmart(a, b, NOW)).toBeLessThan(0)
   })
 
   it('falls through to the name so the order is total', () => {
     // Two never-seen members holding nothing: everything above the name ties,
     // and without it the list would reshuffle between renders.
-    const adam = member({ name: 'Adam' })
-    const zoe = member({ name: 'Zoe' })
+    const adam = member({ preferredName: 'Adam' })
+    const zoe = member({ preferredName: 'Zoe' })
     expect(compareMembersSmart(adam, zoe, NOW)).toBeLessThan(0)
     expect(compareMembersSmart(zoe, adam, NOW)).toBeGreaterThan(0)
     expect(compareMembersSmart(adam, adam, NOW)).toBe(0)
   })
 
   it('sorts on the name the list actually shows', () => {
-    const shown = member({ name: 'Zoe Zimmer', preferredName: 'Adam' })
-    const other = member({ name: 'Beth' })
+    const shown = member({ legalName: 'Zoe Zimmer', preferredName: 'Adam' })
+    const other = member({ preferredName: 'Beth' })
     expect(compareMembersSmart(shown, other, NOW)).toBeLessThan(0)
   })
 
   it('keeps a member who has been in ahead of one who never has, within a bucket', () => {
-    const seen = member({ name: 'Zoe', lastSignInAt: daysAgo(400) })
-    const never = member({ name: 'Adam' })
+    const seen = member({ preferredName: 'Zoe', lastSignInAt: daysAgo(400) })
+    const never = member({ preferredName: 'Adam' })
     // Different buckets, so this is really about NEVER_SEEN sorting last.
     expect(compareMembersSmart(seen, never, NOW)).toBeLessThan(0)
   })
@@ -146,36 +146,36 @@ describe('compareMembersSmart', () => {
 describe('smartSortMembers', () => {
   it('ranks the desk queue the way the gym would guess it', () => {
     const regularWithPass = member({
-      name: 'Regular',
+      preferredName: 'Regular',
       lastSignInAt: daysAgo(2),
       membershipAccessPass: 'annual',
       membershipConfirmed: true,
     })
-    const regularNoPass = member({ name: 'Lapsed regular', lastSignInAt: daysAgo(3) })
-    const punchHolder = member({ name: 'Punch holder', lastSignInAt: daysAgo(40), punchPassRemaining: 5 })
-    const importedRoster = member({ name: 'Imported' })
+    const regularNoPass = member({ preferredName: 'Lapsed regular', lastSignInAt: daysAgo(3) })
+    const punchHolder = member({ preferredName: 'Punch holder', lastSignInAt: daysAgo(40), punchPassRemaining: 5 })
+    const importedRoster = member({ preferredName: 'Imported' })
 
     expect(
       smartSortMembers([importedRoster, regularNoPass, punchHolder, regularWithPass], NOW).map(
-        (m) => m.name,
+        (m) => m.preferredName,
       ),
     ).toEqual(['Regular', 'Lapsed regular', 'Punch holder', 'Imported'])
   })
 
   it('does not sort the array it was handed in place', () => {
-    const list = [member({ name: 'Zoe' }), member({ name: 'Adam' })]
+    const list = [member({ preferredName: 'Zoe' }), member({ preferredName: 'Adam' })]
     smartSortMembers(list, NOW)
-    expect(list.map((m) => m.name)).toEqual(['Zoe', 'Adam'])
+    expect(list.map((m) => m.preferredName)).toEqual(['Zoe', 'Adam'])
   })
 
   it('survives a directory full of half-written records', () => {
     const rows = [
-      member({ name: undefined, lastSignInAt: 'nonsense' }),
-      member({ name: 'Real', lastSignInAt: daysAgo(1) }),
-      member({ name: undefined }),
+      member({ preferredName: undefined, lastSignInAt: 'nonsense' }),
+      member({ preferredName: 'Real', lastSignInAt: daysAgo(1) }),
+      member({ preferredName: undefined }),
     ]
     expect(() => smartSortMembers(rows, NOW)).not.toThrow()
-    expect(smartSortMembers(rows, NOW)[0].name).toBe('Real')
+    expect(smartSortMembers(rows, NOW)[0].preferredName).toBe('Real')
   })
 })
 
@@ -216,18 +216,18 @@ describe('isActiveMember', () => {
 })
 
 describe('sortMembers', () => {
-  const zoe = member({ name: 'Zoe', lastSignInAt: daysAgo(1) })
-  const adam = member({ name: 'Adam', lastSignInAt: daysAgo(300) })
-  const never = member({ name: 'Mo' })
+  const zoe = member({ preferredName: 'Zoe', lastSignInAt: daysAgo(1) })
+  const adam = member({ preferredName: 'Adam', lastSignInAt: daysAgo(300) })
+  const never = member({ preferredName: 'Mo' })
 
   it('defaults to Smart Sort', () => {
-    expect(sortMembers([adam, never, zoe]).map((m) => m.name)).toEqual(
-      smartSortMembers([adam, never, zoe]).map((m) => m.name),
+    expect(sortMembers([adam, never, zoe]).map((m) => m.preferredName)).toEqual(
+      smartSortMembers([adam, never, zoe]).map((m) => m.preferredName),
     )
   })
 
   it('sorts by name when the name sort is chosen', () => {
-    expect(sortMembers([zoe, never, adam], 'name', NOW).map((m) => m.name)).toEqual([
+    expect(sortMembers([zoe, never, adam], 'name', NOW).map((m) => m.preferredName)).toEqual([
       'Adam',
       'Mo',
       'Zoe',
@@ -238,12 +238,12 @@ describe('sortMembers', () => {
     // Adam holds a pass and Zoe does not; under Smart Sort that would matter,
     // and here it must not — Zoe was in yesterday.
     const adamWithPass = member({
-      name: 'Adam',
+      preferredName: 'Adam',
       lastSignInAt: daysAgo(300),
       membershipAccessPass: 'annual',
       membershipConfirmed: true,
     })
-    expect(sortMembers([never, adamWithPass, zoe], 'recent', NOW).map((m) => m.name)).toEqual([
+    expect(sortMembers([never, adamWithPass, zoe], 'recent', NOW).map((m) => m.preferredName)).toEqual([
       'Zoe',
       'Adam',
       'Mo',
@@ -251,8 +251,8 @@ describe('sortMembers', () => {
   })
 
   it('puts members nobody has ever seen last, by name', () => {
-    const alsoNever = member({ name: 'Ana' })
-    expect(sortMembers([never, alsoNever, zoe], 'recent', NOW).map((m) => m.name)).toEqual([
+    const alsoNever = member({ preferredName: 'Ana' })
+    expect(sortMembers([never, alsoNever, zoe], 'recent', NOW).map((m) => m.preferredName)).toEqual([
       'Zoe',
       'Ana',
       'Mo',

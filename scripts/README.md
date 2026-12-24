@@ -140,6 +140,28 @@ already exists. The backup is written before anything is deleted; it holds the
 pictures and members' private climbing records, so keep it private and delete it
 once the app has been checked. Re-running is safe.
 
+## `move-legal-names.mjs`
+
+Takes names off the member record every member can read (2026-12-23):
+
+- writes each legal name to `userStaff/{uid}` with its lookup key,
+- gives every member without a preferred name the first word of their legal
+  name (or of their Google name, if they have no legal name),
+- removes `legalName` and `name` from `users/{uid}`,
+- rewrites the sign-in book: each entry's climber to their preferred name, and
+  the confirming supervisor's name or address to theirs.
+
+Run it after the app and rules that read `userStaff` are live.
+
+```bash
+node move-legal-names.mjs --key <key.json>                                   # counts only
+node move-legal-names.mjs --key <key.json> --confirm --backup <new-file.json>
+```
+
+Same safeguards as `clear-retired-data.mjs`. The backup holds every member's
+legal name and the old sign-in names, so keep it private and delete it once the
+app has been checked. Re-running is safe.
+
 ## `wipe-firestore.mjs`
 
 Deletes Firestore collections so a clean re-import can replace them. **This

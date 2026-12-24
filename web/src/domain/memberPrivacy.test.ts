@@ -1,13 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import {
   PRIVATE_FIELDS,
+  STAFF_FIELDS,
   emailKeyOf,
   isPrivateField,
+  isStaffField,
   lastUpdatedByFor,
   mergePrivateFields,
+  mergeStaffFields,
   splitProfileFields,
   withEmailKey,
+  withLegalNameKey,
   withoutPrivateFields,
+  withoutStaffFields,
 } from './memberPrivacy'
 
 describe('PRIVATE_FIELDS', () => {
@@ -26,11 +31,9 @@ describe('PRIVATE_FIELDS', () => {
     }
   })
 
-  it('leaves what supervisors and the claim flow need on the main record', () => {
+  it('leaves what supervisors need, bar the legal name, on the main record', () => {
     for (const key of [
-      'name',
       'preferredName',
-      'legalName',
       'membershipAccessPass',
       'membershipConfirmed',
       'punchPassRemaining',
@@ -53,9 +56,17 @@ describe('splitProfileFields', () => {
       phone: '+16135550123',
       preferredEmail: undefined,
     })
-    expect(main).toEqual({ legalName: 'Jane Public', punchPassRemaining: 4.5 })
+    expect(main).toEqual({ punchPassRemaining: 4.5 })
     expect(priv).toEqual({ phone: '+16135550123', preferredEmail: undefined })
     expect('preferredEmail' in priv).toBe(true)
+    expect(splitProfileFields({ legalName: 'Jane Public' }).staff).toEqual({ legalName: 'Jane Public' })
+  })
+
+  it('drops the retired account name rather than storing it anywhere', () => {
+    const { main, priv, staff } = splitProfileFields({ name: 'Jane Google', preferredName: 'Jane' })
+    expect(main).toEqual({ preferredName: 'Jane' })
+    expect(priv).toEqual({})
+    expect(staff).toEqual({})
   })
 
   it('returns empty halves rather than omitting them', () => {
@@ -116,6 +127,35 @@ describe('withoutPrivateFields', () => {
       ['punchPassRemaining', 3],
     ])
     expect(withoutPrivateFields(record)).toEqual({ legalName: 'Jane Public', punchPassRemaining: 3 })
+  })
+})
+
+describe('staff fields', () => {
+  it('are the legal name and its lookup key, and nothing private', () => {
+    expect([...STAFF_FIELDS].sort()).toEqual(['legalName', 'legalNameKey'])
+    for (const key of STAFF_FIELDS) expect(isPrivateField(key)).toBe(false)
+    expect(isStaffField('preferredName')).toBe(false)
+  })
+
+  it('keep legalNameKey in step with legalName', () => {
+    expect(withLegalNameKey({ legalName: '  José  Ruiz ' })).toEqual({
+      legalName: '  José  Ruiz ',
+      legalNameKey: 'jose ruiz',
+    })
+    expect(withLegalNameKey({ legalName: '' })).toEqual({ legalName: '', legalNameKey: undefined })
+    expect(withLegalNameKey({ updatedAt: 'x' })).toEqual({ updatedAt: 'x' })
+  })
+
+  it('merge with the staff document winning', () => {
+    const main = { uid: 'u1', legalName: 'Old Name' }
+    expect(mergeStaffFields(main, { legalName: 'New Name' }).legalName).toBe('New Name')
+    expect(mergeStaffFields(main, null)).toBe(main)
+  })
+
+  it('come off a record shown to members, with the retired name', () => {
+    expect(
+      withoutStaffFields({ name: 'Jane Google', legalName: 'Jane Public', legalNameKey: 'jane public', preferredName: 'Jane' }),
+    ).toEqual({ preferredName: 'Jane' })
   })
 })
 
